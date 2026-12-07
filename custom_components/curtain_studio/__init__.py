@@ -692,7 +692,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
         link._registered_info = info  # noqa: SLF001
         registry = dr.async_get(hass)
-        device = registry.async_get_device(identifiers={(DOMAIN, address)})
+        if hasattr(registry, "async_get_device_by_identifier"):
+            device = registry.async_get_device_by_identifier((DOMAIN, address), entry.entry_id)
+        else:
+            device = registry.async_get_device(identifiers={(DOMAIN, address)})
         if device:
             registry.async_update_device(
                 device.id, sw_version=info.firmware or None, hw_version=info.model or None

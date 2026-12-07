@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
-from .ble import CurtainLink
+from .ble import CurtainLink, CurtainLinkError
 from .color import parse_color
 from .const import DEFAULT_PROFILE, PROFILES, SIGNAL_STATUS
 from .render import Frame, blank, render_static
@@ -22,6 +22,7 @@ from .transport import UploadResult, monotonic, native_music, native_scene, uplo
 _LOGGER = logging.getLogger(__name__)
 
 FULL_EVERY = 20
+UPLOAD_ATTEMPTS = 3
 
 
 class CurtainEngine:
@@ -134,23 +135,35 @@ class CurtainEngine:
             or self._last_brightness != self.brightness
         ):
             delta = False
-        try:
-            result = await upload_frame(
-                self.link,
-                frame,
-                profile=profile or self.profile,
-                movement=movement,
-                speed=speed,
-                brightness=self.brightness,
-                previous=self.last_frame,
-                delta=delta,
-                clear=moving or self._clear_next,
-            )
-        except BaseException:
-            # Half an upload may have reached the curtain: start clean next time.
-            self._full_next = True
-            self._clear_next = True
-            raise
+        clear = moving or self._clear_next
+        for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+            try:
+                result = await upload_frame(
+                    self.link,
+                    frame,
+                    profile=profile or self.profile,
+                    movement=movement,
+                    speed=speed,
+                    brightness=self.brightness,
+                    previous=self.last_frame,
+                    delta=delta,
+                    clear=clear,
+                )
+                break
+            except CurtainLinkError as err:
+                # Half an upload may have reached the curtain: start clean next time.
+                self._full_next = True
+                self._clear_next = True
+                if attempt == UPLOAD_ATTEMPTS or self._stop.is_set():
+                    raise
+                # Bluetooth drops now and then: reconnect and send the whole picture again.
+                _LOGGER.debug("Upload to %s failed (%s), retrying", self.address, err)
+                delta, clear = False, True
+                await asyncio.sleep(1.0 * attempt)
+            except BaseException:
+                self._full_next = True
+                self._clear_next = True
+                raise
         now = monotonic()
         fps = None
         if self._last_frame_at is not None and self.running:

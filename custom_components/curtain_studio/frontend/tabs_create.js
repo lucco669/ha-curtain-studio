@@ -29,7 +29,7 @@ class EffectsTab extends Tab {
         <button class="fchip" data-f="smooth" title="The curtain moves the picture itself – perfectly smooth">Smooth</button>
       </div>
       <div class="grid-cards" id="ef_grid"><div class="hint">Loading effects…</div></div>
-      <div class="paramsbox hide" id="ef_params"></div>
+      <div class="paramsbox inline hide" id="ef_params"></div>
       <p class="hint" style="margin-top:14px"><b>Animated</b> effects are drawn in Home Assistant and sent frame by frame (about 1 frame a second when much changes).
       <b>Smooth</b> effects send one picture and the curtain animates it by itself.</p>`;
   }
@@ -57,8 +57,9 @@ class EffectsTab extends Tab {
         (e) => `<button class="tile ${this.sel?.id === e.id ? "on" : ""}" data-id="${e.id}">
           <canvas></canvas>
           <div class="corner">${e.kind === "smooth" ? `<span class="tag smooth">smooth</span>` : ""}</div>
-          <div class="t"><ha-icon icon="${e.icon}" style="--mdc-icon-size:16px;vertical-align:-3px;opacity:.7"></ha-icon> ${esc(e.name)}</div>
-          <div class="d">${esc(e.description)}</div></button>`,
+          <div class="t"><ha-icon icon="${e.icon}"></ha-icon><span>${esc(e.name)}</span></div>
+          <div class="d">${esc(e.description)}</div>
+          ${e.params.length ? `<div class="tune"><ha-icon icon="mdi:tune-variant"></ha-icon>${e.params.length} setting${e.params.length > 1 ? "s" : ""}</div>` : ""}</button>`,
       )
       .join("");
     grid.querySelectorAll(".tile").forEach((tile) => {
@@ -76,6 +77,35 @@ class EffectsTab extends Tab {
       });
       tile.addEventListener("click", () => this.select(e));
     });
+    if (!this._ro) {
+      // Keep the settings under the selected tile's row when the grid reflows.
+      this._ro = new ResizeObserver(debounce(() => this._placeParams(false), 100));
+      this._ro.observe(grid);
+    }
+    this._placeParams(false);
+  }
+  _placeParams(scroll) {
+    const grid = this.$("#ef_grid");
+    const box = this.$("#ef_params");
+    const tile = this.sel && !this.paramsClosed && grid.querySelector(`.tile[data-id="${this.sel.id}"]`);
+    if (!tile) {
+      box.classList.add("hide");
+      if (box.parentNode === grid) grid.after(box);
+      return;
+    }
+    box.classList.remove("hide");
+    // The last tile in the selected tile's row; the settings open right below it.
+    const tiles = [...grid.querySelectorAll(".tile")];
+    const top = tile.offsetTop;
+    let last = tile;
+    for (const t of tiles.slice(tiles.indexOf(tile) + 1)) {
+      if (t.offsetTop !== top) break;
+      last = t;
+    }
+    if (last.nextElementSibling !== box) last.after(box);
+    const col = tile.offsetLeft + tile.offsetWidth / 2 - box.offsetLeft;
+    box.style.setProperty("--arrow-x", `${Math.max(20, col)}px`);
+    if (scroll) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
   _thumb(e) {
     if (!this.cache[e.id])
@@ -86,18 +116,19 @@ class EffectsTab extends Tab {
   }
   select(e, params = null) {
     this.sel = e;
+    this.paramsClosed = false;
     this.params = {};
     for (const p of e.params) this.params[p.key] = p.default;
     if (params) Object.assign(this.params, params);
     this.$$("#ef_grid .tile").forEach((t) => t.classList.toggle("on", t.dataset.id === e.id));
     this._paramsForm();
+    this._placeParams(true);
     this.preview();
     this.changed();
   }
   _paramsForm() {
     const e = this.sel;
     const box = this.$("#ef_params");
-    box.classList.remove("hide");
     const field = (p) => {
       const v = this.params[p.key];
       let input;
@@ -120,9 +151,14 @@ class EffectsTab extends Tab {
     };
     box.innerHTML = `<h3><ha-icon icon="${e.icon}"></ha-icon>${esc(e.name)}
         <span class="tag ${e.kind === "smooth" ? "smooth" : ""}" style="margin-left:4px">${e.kind === "smooth" ? "smooth" : "animated"}</span>
-        <span style="flex:1"></span><button class="link" id="ep_reset">Reset</button></h3>
+        <span style="flex:1"></span><button class="link" id="ep_reset">Reset</button>
+        <button class="iconbtn" id="ep_close" title="Close"><ha-icon icon="mdi:close"></ha-icon></button></h3>
       <div class="hint">${esc(e.description)}</div>
-      ${e.params.length ? e.params.map(field).join("") : `<div class="hint" style="margin-top:8px">No settings.</div>`}`;
+      ${e.params.length ? `<div class="pfields">${e.params.map(field).join("")}</div>` : `<div class="hint" style="margin-top:8px">This effect has no settings.</div>`}`;
+    box.querySelector("#ep_close").addEventListener("click", () => {
+      this.paramsClosed = true;
+      this._placeParams(false);
+    });
     const set = (key, value) => {
       this.params[key] = value;
       this.preview();

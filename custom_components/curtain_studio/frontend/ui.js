@@ -375,14 +375,24 @@ h3:first-child { margin-top:0; }
 .tile:hover { transform: translateY(-1px); }
 .tile.on { border-color: var(--primary-color); }
 .tile canvas { width:100%; aspect-ratio:1; border-radius:6px; display:block; }
-.tile .t { font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.tile .d { font-size:11px; color: var(--secondary-text-color); line-height:1.35; }
+.tile .t { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:500; line-height:18px; min-width:0; }
+.tile .t ha-icon { --mdc-icon-size:16px; flex:none; display:flex; opacity:.7; }
+.tile .t span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tile .d { font-size:11px; color: var(--secondary-text-color); line-height:1.35; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+.tile .tune { margin-top:auto; display:flex; align-items:center; gap:4px; font-size:11px; color: var(--primary-color); }
+.tile .tune ha-icon { --mdc-icon-size:14px; display:flex; }
 .tile .corner { position:absolute; top:10px; right:10px; display:flex; gap:4px; }
 .tag { font-size:10px; padding:2px 6px; border-radius:6px; background: rgba(0,0,0,.55); color:#fff; text-transform:uppercase; letter-spacing:.04em; }
 .tag.smooth { background: rgba(46,125,50,.85); }
 .tag.anim { background: rgba(2,136,209,.85); }
 .paramsbox { margin-top:14px; padding:14px; border-radius:var(--fe-box-r); background: var(--secondary-background-color); }
 .paramsbox h3 { margin-top:0; display:flex; align-items:center; gap:8px; }
+.paramsbox.inline { grid-column:1 / -1; margin:2px 0 6px; position:relative; border:2px solid var(--primary-color); }
+.paramsbox.inline::before { content:""; position:absolute; top:-9px; left:calc(var(--arrow-x, 40px) - 8px); width:14px; height:14px;
+  background: var(--secondary-background-color); border-left:2px solid var(--primary-color); border-top:2px solid var(--primary-color); transform:rotate(45deg); }
+.paramsbox .pfields { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:4px 22px; margin-top:6px; }
+.paramsbox .iconbtn { background:none; border:none; color:inherit; cursor:pointer; padding:4px; display:flex; opacity:.7; }
+.paramsbox .iconbtn:hover { opacity:1; }
 .empty { text-align:center; padding:36px 12px; color: var(--secondary-text-color); }
 .empty ha-icon { --mdc-icon-size:40px; opacity:.5; display:block; margin:0 auto 8px; }
 .drop { border:2px dashed var(--divider-color); border-radius:var(--fe-box-r); padding:26px; text-align:center; cursor:pointer; color: var(--secondary-text-color); transition: border-color .15s, background .15s; }
