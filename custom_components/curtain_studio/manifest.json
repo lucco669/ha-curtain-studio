@@ -1,11 +1,17 @@
 {
   "domain": "curtain_studio",
   "name": "Curtain Studio for Hello Fairy",
+  "after_dependencies": [
+    "recorder"
+  ],
   "bluetooth": [
     {
       "local_name": "Hello Fairy-*",
       "connectable": true
     }
+  ],
+  "categories": [
+    "lighting.led_strips_controllers"
   ],
   "codeowners": [
     "@lucco669"
