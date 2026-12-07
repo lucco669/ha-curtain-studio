@@ -1,0 +1,72 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Curtain Studio",
+        "description": "Pick the Hello Fairy curtain that Curtain Studio should drive.",
+        "data": {
+          "address": "Curtain"
+        }
+      }
+    },
+    "abort": {
+      "no_curtains": "No Hello Fairy curtain is available. Add it with the Hello Fairy integration first.",
+      "already_configured": "This curtain is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "idle": "Idle",
+          "playing": "Playing",
+          "testing": "Speed test"
+        }
+      },
+      "now_showing": {
+        "name": "Now showing"
+      }
+    },
+    "select": {
+      "text_mode": {
+        "name": "Text mode",
+        "state": {
+          "auto": "Auto",
+          "static": "Static pages",
+          "scroll": "Scroll",
+          "native": "Native scroll"
+        }
+      },
+      "text_color": {
+        "name": "Text colour"
+      },
+      "profile": {
+        "name": "Speed profile"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Brightness"
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Stop"
+      },
+      "clock": {
+        "name": "Show clock"
+      }
+    },
+    "text": {
+      "message": {
+        "name": "Message"
+      }
+    },
+    "switch": {
+      "schedule": {
+        "name": "Schedule"
+      }
+    }
+  }
+}

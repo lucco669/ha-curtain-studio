@@ -1,0 +1,469 @@
+show_text:
+  name: Show text
+  description: Show text on the curtain as static pages, a scrolling line, or a short word scrolled by the curtain itself.
+  fields:
+    curtain:
+      name: Curtain
+      description: Bluetooth address or Hello Fairy light entity. Empty = the first curtain.
+      selector:
+        text:
+    text:
+      name: Text
+      required: true
+      example: "Dobranoc ♥"
+      selector:
+        text:
+          multiline: true
+    mode:
+      name: Mode
+      default: auto
+      selector:
+        select:
+          options: [auto, static, scroll, native]
+    font:
+      name: Font
+      default: normal
+      selector:
+        select:
+          options: [normal, small]
+    color:
+      name: Colour
+      description: Name (red, orange, yellow, green, cyan, blue, purple, pink, white, rainbow), #rrggbb, hNNN (hue degrees) or a raw byte 0-180/255.
+      default: white
+      selector:
+        text:
+    background:
+      name: Background
+      default: "off"
+      selector:
+        text:
+    scale:
+      name: Scale
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 2
+    hold:
+      name: Seconds per page (static)
+      default: 3
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 0.5
+    step:
+      name: Columns per frame (scroll)
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 10
+    frame_interval:
+      name: Minimum seconds per frame (scroll)
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 0.1
+    loops:
+      name: Repeats (0 = forever)
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 1000
+    movement:
+      name: Native movement (native mode)
+      default: loop_left
+      selector:
+        select:
+          options: [still, up, down, left, right, blink, breathe, loop_up, loop_down, loop_left, loop_right]
+    speed:
+      name: Native movement speed
+      default: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+
+show_image:
+  name: Show image or GIF
+  description: Convert an image or animated GIF to the curtain's 20x20 colours and show it.
+  fields:
+    curtain:
+      name: Curtain
+      selector:
+        text:
+    url:
+      name: URL
+      description: http(s) URL, /local/... (config/www) or /media/local/...
+      selector:
+        text:
+    path:
+      name: File path
+      description: Absolute path inside allowlist_external_dirs.
+      selector:
+        text:
+    fit:
+      name: Fit
+      default: contain
+      selector:
+        select:
+          options: [contain, cover, stretch]
+    saturation:
+      name: Colour boost
+      default: 1.6
+      selector:
+        number:
+          min: 0
+          max: 4
+          step: 0.1
+    black:
+      name: Dark threshold
+      description: Pixels darker than this (0-1) are switched off.
+      default: 0.2
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.05
+    loops:
+      name: Repeats for animations (0 = forever)
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 1000
+    frame_interval:
+      name: Seconds per frame (overrides GIF timing)
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 0.1
+    max_frames:
+      name: Maximum frames
+      default: 120
+      selector:
+        number:
+          min: 1
+          max: 600
+    movement:
+      name: Native movement (still images)
+      default: still
+      selector:
+        select:
+          options: [still, up, down, left, right, blink, breathe, loop_up, loop_down, loop_left, loop_right]
+    speed:
+      name: Native movement speed
+      default: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+
+show_pixels:
+  name: Show pixels
+  description: Show exactly 400 colours, row by row from the top-left.
+  fields:
+    curtain:
+      name: Curtain
+      selector:
+        text:
+    pixels:
+      name: Pixels
+      required: true
+      selector:
+        object:
+    movement:
+      name: Native movement
+      default: still
+      selector:
+        select:
+          options: [still, up, down, left, right, blink, breathe, loop_up, loop_down, loop_left, loop_right]
+    speed:
+      name: Native movement speed
+      default: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+
+show_clock:
+  name: Show clock
+  description: Show the time, updated every minute.
+  fields:
+    curtain:
+      name: Curtain
+      selector:
+        text:
+    hours_color:
+      name: Hours colour
+      default: white
+      selector:
+        text:
+    minutes_color:
+      name: Minutes colour
+      default: yellow
+      selector:
+        text:
+    background:
+      name: Background
+      default: "off"
+      selector:
+        text:
+    style:
+      name: Style
+      default: big
+      selector:
+        select:
+          options: [big, small]
+
+show_live:
+  name: Show live text
+  description: Show a template (sensor values, weather, PV...) and refresh it.
+  fields:
+    curtain:
+      name: Curtain
+      selector:
+        text:
+    template:
+      name: Template
+      required: true
+      example: "{{ states('sensor.pv_moc') }} W"
+      selector:
+        template:
+    mode:
+      name: Mode
+      default: auto
+      selector:
+        select:
+          options: [auto, static, scroll]
+    font:
+      name: Font
+      default: normal
+      selector:
+        select:
+          options: [normal, small]
+    color:
+      name: Colour
+      default: white
+      selector:
+        text:
+    background:
+      name: Background
+      default: "off"
+      selector:
+        text:
+    interval:
+      name: Refresh seconds (static)
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 86400
+
+stop:
+  name: Stop
+  description: Stop the running job after the frame in flight. The last picture stays on.
+  fields:
+    curtain:
+      name: Curtain
+      selector:
+        text:
+
+settings:
+  name: Settings
+  description: Change the speed profile or brightness.
+  fields:
+    curtain:
+      name: Curtain
+      selector:
+        text:
+    profile:
+      name: Speed profile
+      selector:
+        select:
+          options: [safe, fast, quick, turbo, max]
+    brightness:
+      name: Brightness
+      selector:
+        number:
+          min: 1
+          max: 100
+
+speed_test:
+  name: Speed test
+  description: Upload numbered pictures back to back and report the time per picture. Watch the curtain to check every number shows.
+  fields:
+    curtain:
+      name: Curtain
+      selector:
+        text:
+    profile:
+      name: Profile
+      default: safe
+      selector:
+        select:
+          options: [safe, fast, quick, turbo, max]
+    frames:
+      name: Pictures
+      default: 8
+      selector:
+        number:
+          min: 2
+          max: 30
+    delta:
+      name: Send only changed pixels (experimental)
+      default: false
+      selector:
+        boolean:
+
+show_effect:
+  name: Show effect
+  description: Run an animated effect (fire, plasma, snowfall, fireworks, aurora...) or a smooth one the curtain moves itself.
+  fields:
+    curtain:
+      name: Curtain
+      description: Bluetooth address or Hello Fairy light entity. Empty = the first curtain.
+      selector:
+        text:
+    effect:
+      name: Effect
+      required: true
+      selector:
+        select:
+          options: [fire, plasma, matrix, twinkle, fireworks, aurora, ripple, rainbow, life, bounce, snowfall, storm, radar, hearts, warp, lava, equalizer, flag, cube, kaleidoscope, meteors, helix, galaxy, ocean, orbits, heartbeat, aquarium, snow_drift, rain_drift, star_drift, rainbow_scroll, bubbles, confetti, glow]
+    params:
+      name: Settings
+      description: 'Effect settings, e.g. {"scheme": "blue", "height": 3}. See the Effects tab for each effect''s options.'
+      selector:
+        object:
+    duration:
+      name: Duration (s)
+      description: Play for this long (loops animations). Empty = to the natural end / keep showing.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+
+show_picture:
+  name: Show gallery picture
+  description: Show one of the built-in pictures or small animations.
+  fields:
+    curtain:
+      name: Curtain
+      description: Bluetooth address or Hello Fairy light entity. Empty = the first curtain.
+      selector:
+        text:
+    picture:
+      name: Picture
+      required: true
+      selector:
+        select:
+          options: [xmas_tree, tree_twinkle, xmas_star, snowman, gift, bell, candy_cane, santa_hat, bauble, snowflake, gingerbread, stocking, wreath, candle, sun, cloud, rain, storm, snow, moon, rainbow, umbrella, heart, heartbeat, two_hearts, heart_outline, smile, blink, wink, laugh, sad, love_eyes, surprised, sleepy, cool, cat, dog, fish, butterfly, bunny, owl, ghost, ghost_float, pumpkin, check, cross, warning, exclamation, question, arrow_up, arrow_down, arrow_left, arrow_right, music, lightning, home, wifi, power, flag_pl, spinner, coffee, pizza, ice_cream, cake, beer, cocktail, apple, donut, balloon]
+    movement:
+      name: Movement
+      selector:
+        select:
+          options: [still, up, down, left, right, blink, breathe, loop_up, loop_down, loop_left, loop_right]
+    speed:
+      name: Speed
+      selector:
+        number:
+          min: 0
+          max: 100
+    duration:
+      name: Duration (s)
+      description: Play for this long (loops animations). Empty = to the natural end / keep showing.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+
+play:
+  name: Play library item or playlist
+  description: Play something saved in the Curtain Studio library (by name or id), or a playlist.
+  fields:
+    curtain:
+      name: Curtain
+      description: Bluetooth address or Hello Fairy light entity. Empty = the first curtain.
+      selector:
+        text:
+    item:
+      name: Library item
+      selector:
+        text:
+    playlist:
+      name: Playlist
+      selector:
+        text:
+    duration:
+      name: Duration (s)
+      description: Play for this long (loops animations). Empty = to the natural end / keep showing.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+
+scene:
+  name: Built-in scene
+  description: Start one of the curtain's own scenes (1-106). The curtain animates it itself.
+  fields:
+    curtain:
+      name: Curtain
+      description: Bluetooth address or Hello Fairy light entity. Empty = the first curtain.
+      selector:
+        text:
+    scene:
+      name: Scene number
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 106
+    speed:
+      name: Scene speed
+      selector:
+        number:
+          min: 0
+          max: 100
+
+music:
+  name: Music mode
+  description: Let the curtain react to sound with its own microphone.
+  fields:
+    curtain:
+      name: Curtain
+      description: Bluetooth address or Hello Fairy light entity. Empty = the first curtain.
+      selector:
+        text:
+    mode:
+      name: Style
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 4
+    sensitivity:
+      name: Sensitivity
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 100
+    color:
+      name: Colour
+      description: auto, or a colour name / #rrggbb.
+      default: auto
+      selector:
+        text:
+
+resume_schedule:
+  name: Resume schedule
+  description: Apply the schedule's current slot again (after something was shown by hand).

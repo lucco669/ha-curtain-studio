@@ -1,0 +1,341 @@
+"""Actions → frame sources.
+
+An *action* is a small JSON-able dict that says what to show. The library,
+playlists, the scheduler, services and the page all use the same format:
+
+  {"type": "picture",   "frame": [400 bytes], "movement": "still", "speed": 40}
+  {"type": "animation", "frames": [[...], ...], "durations": [ms, ...], "loops": 0}
+  {"type": "text",      "text": "...", "mode": "auto", "font": "normal", "color": "white", ...}
+  {"type": "clock",     "style": "big", "hours_color": "white", "minutes_color": "yellow"}
+  {"type": "live",      "template": "{{ ... }}", "mode": "auto", "interval": 30, ...}
+  {"type": "effect",    "effect": "fire", "params": {...}}
+  {"type": "gallery",   "id": "xmas_tree", "movement": "still", "speed": 40}
+  {"type": "item",      "id": "<library item id>"}
+  {"type": "playlist",  "id": "<playlist id>"}      (handled by the engine)
+  {"type": "scene",     "scene": 1..106, "speed": 50}  the curtain's own built-in scenes
+  {"type": "music",     "mode": 1..4, "sensitivity": 60, "color": "auto"}  curtain microphone
+  {"type": "off"}                                    (scene, music, playlist, off: run by the engine)
+
+A source is an async generator of Show steps: a frame, how long to keep it
+before the next one (None = keep it; the source is finished), and the curtain's
+native movement for it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.template import Template
+from homeassistant.util import dt as dt_util
+
+from .color import RAINBOW, parse_color
+from .const import DOMAIN, MOVEMENTS, OFF
+from .effects import make_effect, preview_frames, simulate_movement
+from .render import Frame, render_clock, render_marquee, render_static, validate_frame
+
+if TYPE_CHECKING:
+    from .library import Library
+
+ACTION_TYPES = (
+    "picture", "animation", "text", "clock", "live", "effect", "gallery",
+    "scene", "music", "item", "playlist", "off",
+)
+MAX_ANIMATION_FRAMES = 300
+
+
+class Show(NamedTuple):
+    frame: Frame
+    hold: float | None
+    movement: str = "still"
+    speed: int = 40
+
+
+def _color(value: Any, default: int | str) -> int | str:
+    return parse_color(value, default)
+
+
+def _bg(value: Any) -> int:
+    c = parse_color(value, OFF)
+    if c == RAINBOW:
+        raise ValueError("background cannot be rainbow")
+    return int(c)
+
+
+def _movement(value: Any) -> str:
+    return value if value in MOVEMENTS else "still"
+
+
+def _speed(value: Any) -> int:
+    try:
+        return max(0, min(100, int(value)))
+    except (TypeError, ValueError):
+        return 40
+
+
+def library(hass: HomeAssistant) -> Library:
+    return hass.data[DOMAIN]["library"]
+
+
+def validate_action(hass: HomeAssistant | None, action: Any) -> dict[str, Any]:
+    """Check an action enough to fail early with a readable message."""
+    if not isinstance(action, dict) or action.get("type") not in ACTION_TYPES:
+        raise ValueError(f"action needs a type: one of {', '.join(ACTION_TYPES)}")
+    t = action["type"]
+    if t == "picture":
+        validate_frame(action.get("frame") or [])
+    elif t == "animation":
+        frames = action.get("frames") or []
+        if not frames or len(frames) > MAX_ANIMATION_FRAMES:
+            raise ValueError(f"an animation needs 1 to {MAX_ANIMATION_FRAMES} frames")
+        for f in frames:
+            validate_frame(f)
+        durations = action.get("durations")
+        if durations is not None and (not isinstance(durations, list) or len(durations) != len(frames)):
+            raise ValueError("durations must have one entry (ms) per frame")
+    elif t == "text":
+        if not str(action.get("text", "")).strip():
+            raise ValueError("text is empty")
+        _color(action.get("color"), 255)
+        _bg(action.get("background"))
+    elif t == "live":
+        if not str(action.get("template", "")).strip():
+            raise ValueError("template is empty")
+    elif t == "effect":
+        make_effect(action.get("effect", ""), action.get("params") or {})
+    elif t == "gallery":
+        from .gallery import get_entry  # noqa: PLC0415
+
+        get_entry(action.get("id", ""))
+    elif t == "scene":
+        if not 1 <= int(action.get("scene", 0)) <= 106:
+            raise ValueError("scene must be 1-106")
+    elif t == "music":
+        if not 1 <= int(action.get("mode", 1)) <= 4:
+            raise ValueError("music mode must be 1-4")
+    elif t in ("item", "playlist") and hass is not None:
+        lib = library(hass)
+        if t == "item":
+            lib.item(action.get("id", ""))
+        else:
+            lib.playlist(action.get("id", ""))
+    return action
+
+
+async def action_source(hass: HomeAssistant, action: dict[str, Any], *, repeat: bool = False) -> AsyncIterator[Show]:
+    """Yield the steps of one action. repeat=True loops finite content forever
+    (used inside playlists and schedules, where time decides when it ends)."""
+    t = action.get("type")
+    if t == "picture":
+        yield Show(validate_frame(action["frame"]), None, _movement(action.get("movement")), _speed(action.get("speed")))
+        return
+
+    if t == "animation":
+        frames = [validate_frame(f) for f in action["frames"]]
+        if len(frames) == 1:
+            yield Show(frames[0], None, _movement(action.get("movement")), _speed(action.get("speed")))
+            return
+        durations = action.get("durations") or [500] * len(frames)
+        loops = 0 if repeat else int(action.get("loops", 0) or 0)
+        cycle = 0
+        while True:
+            for frame, ms in zip(frames, durations):
+                yield Show(frame, max(0.0, float(ms) / 1000.0))
+            cycle += 1
+            if loops and cycle >= loops:
+                return
+
+    if t == "text":
+        async for step in _text_source(action, repeat):
+            yield step
+        return
+
+    if t == "clock":
+        style = action.get("style", "big")
+        hc = _color(action.get("hours_color"), 255)
+        mc = _color(action.get("minutes_color"), 30)
+        bg = _bg(action.get("background"))
+        while True:
+            now = dt_util.now()
+            frame = render_clock(now.hour, now.minute, hours_color=hc, minutes_color=mc, bg=bg, style=style)
+            now = dt_util.now()
+            yield Show(frame, 60.3 - now.second - now.microsecond / 1e6)
+
+    if t == "live":
+        async for step in _live_source(hass, action):
+            yield step
+        return
+
+    if t == "effect":
+        effect = make_effect(action["effect"], action.get("params") or {})
+        if effect.kind == "smooth":
+            yield Show(effect.next(), None, effect.movement, effect.native_speed)
+            return
+        while True:
+            yield Show(effect.next(), effect.interval)
+
+    if t == "gallery":
+        from .gallery import get_entry  # noqa: PLC0415
+
+        entry = get_entry(action["id"])
+        frames = entry["frames"]
+        if len(frames) == 1:
+            yield Show(frames[0], None, _movement(action.get("movement", entry.get("movement"))), _speed(action.get("speed", entry.get("speed"))))
+            return
+        sub = {"type": "animation", "frames": frames, "durations": entry["durations"], "loops": action.get("loops", 0)}
+        async for step in action_source(hass, sub, repeat=repeat):
+            yield step
+        return
+
+    if t == "item":
+        item = library(hass).item(action["id"])
+        async for step in action_source(hass, item["action"], repeat=repeat):
+            yield step
+        return
+
+    raise ValueError(f"cannot play an action of type {t!r} here")
+
+
+async def _text_source(a: dict[str, Any], repeat: bool) -> AsyncIterator[Show]:
+    text = str(a.get("text", ""))
+    font = a.get("font", "normal")
+    color = _color(a.get("color"), 255)
+    bg = _bg(a.get("background"))
+    scale = int(a.get("scale", 1) or 1)
+    pages = render_static(text, font=font, color=color, bg=bg, scale=scale)
+    mode = a.get("mode", "auto")
+    if mode == "auto":
+        mode = "static" if len(pages) == 1 else "scroll"
+    loops = 0 if repeat else int(a.get("loops", 1) or 0)
+    if mode == "native":
+        yield Show(pages[0], None, _movement(a.get("movement", "loop_left")), _speed(a.get("speed", 40)))
+        return
+    if mode == "static":
+        if len(pages) == 1:
+            yield Show(pages[0], None)
+            return
+        hold = float(a.get("hold", 3) or 0)
+        steps = [Show(p, hold) for p in pages]
+    else:
+        interval = float(a.get("frame_interval", 0) or 0)
+        frames = render_marquee(text, font=font, color=color, bg=bg, scale=scale, step=int(a.get("step", 1) or 1))
+        steps = [Show(f, interval) for f in frames]
+    cycle = 0
+    while True:
+        for s in steps:
+            yield s
+        cycle += 1
+        if loops and cycle >= loops:
+            return
+
+
+async def _live_source(hass: HomeAssistant, a: dict[str, Any]) -> AsyncIterator[Show]:
+    tpl = Template(str(a["template"]), hass)
+    font = a.get("font", "normal")
+    color = _color(a.get("color"), 255)
+    bg = _bg(a.get("background"))
+    mode = a.get("mode", "auto")
+    interval = max(1.0, float(a.get("interval", 30) or 30))
+    step = int(a.get("step", 1) or 1)
+    while True:
+        text = str(tpl.async_render(parse_result=False)).strip()
+        pages = render_static(text, font=font, color=color, bg=bg)
+        if mode == "scroll" or (mode == "auto" and len(pages) > 1):
+            frames = render_marquee(text, font=font, color=color, bg=bg, step=step)
+            for i, f in enumerate(frames):
+                yield Show(f, 0.5 if i == len(frames) - 1 else 0)
+            continue
+        # Static: the engine skips unchanged frames cheaply (delta with no changes).
+        yield Show(pages[0], interval)
+
+
+def thumbnail(hass: HomeAssistant | None, action: dict[str, Any]) -> Frame:
+    """One representative frame for library cards and schedule views."""
+    t = action.get("type")
+    try:
+        if t == "picture":
+            return validate_frame(action["frame"])
+        if t == "animation":
+            return validate_frame(action["frames"][0])
+        if t == "text":
+            return render_static(
+                str(action.get("text", "")),
+                font=action.get("font", "normal"),
+                color=_color(action.get("color"), 255),
+                bg=_bg(action.get("background")),
+                scale=int(action.get("scale", 1) or 1),
+            )[0]
+        if t == "clock":
+            now = dt_util.now()
+            return render_clock(
+                now.hour, now.minute,
+                hours_color=_color(action.get("hours_color"), 255),
+                minutes_color=_color(action.get("minutes_color"), 30),
+                style=action.get("style", "big"),
+            )
+        if t == "effect":
+            effect = make_effect(action["effect"], action.get("params") or {}, seed=7)
+            frame = effect.next()
+            for _ in range(8 if effect.kind == "live" else 0):
+                frame = effect.next()
+            return frame
+        if t == "gallery":
+            from .gallery import get_entry  # noqa: PLC0415
+
+            return list(get_entry(action["id"])["frames"][0])
+        if t == "item" and hass is not None:
+            return list(library(hass).item(action["id"]).get("thumb") or [OFF] * 400)
+        if t == "live":
+            return render_static("{ }", color=_color(action.get("color"), 255))[0]
+    except Exception:  # noqa: BLE001 - a thumbnail must never break saving
+        pass
+    return [OFF] * 400
+
+
+NATIVE_TYPES = ("scene", "music", "playlist", "off")
+
+
+async def preview_action(hass: HomeAssistant, action: dict[str, Any], count: int = 60) -> dict[str, Any]:
+    """Frames + durations (ms) that show roughly what an action looks like.
+
+    The curtain's own scenes and music cannot be previewed (native: True).
+    """
+    action = validate_action(hass, action)
+    t = action["type"]
+    if t == "item":
+        action = library(hass).item(action["id"])["action"]
+        t = action["type"]
+    if t in NATIVE_TYPES:
+        return {"frames": [], "durations": [], "native": True, "streamed": False, "type": t}
+    if t == "effect":
+        effect = make_effect(action["effect"], action.get("params") or {}, seed=11)
+        frames = preview_frames(effect, count)
+        ms = int(effect.interval * 1000) if effect.kind == "live" else 140
+        if effect.kind == "smooth" and effect.movement == "blink":
+            ms = 500
+        return {
+            "frames": frames,
+            "durations": [max(80, ms)] * len(frames),
+            "native": False,
+            "streamed": effect.kind == "live",
+            "type": t,
+        }
+    frames: list[Frame] = []
+    durations: list[int] = []
+    total = 0.0
+    streamed = False
+    async for step in action_source(hass, action, repeat=False):
+        if step.hold is None:
+            moved = simulate_movement(step.frame, step.movement) if step.movement != "still" else [step.frame]
+            ms = 500 if step.movement == "blink" else 160 if step.movement in ("breathe",) else 140
+            frames += moved
+            durations += [ms if len(moved) > 1 else 1000] * len(moved)
+            break
+        streamed = True
+        frames.append(step.frame)
+        durations.append(max(120, int(step.hold * 1000)) if step.hold else 150)
+        total += step.hold or 0.15
+        if len(frames) >= count or total > 30 or t in ("clock", "live"):
+            break
+    return {"frames": frames, "durations": durations, "native": False, "streamed": streamed, "type": t}

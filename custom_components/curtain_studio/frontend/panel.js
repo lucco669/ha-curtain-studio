@@ -1,0 +1,463 @@
+// Curtain Studio – main page: the stage (what the curtain shows), tabs, and the shared action bar.
+const V = new URL(import.meta.url).search;
+const load = (f) => import(new URL(`./${f}${V}`, import.meta.url).href);
+const ui = await load("ui.js");
+const { CREATE_TABS } = await load("tabs_create.js");
+const { MANAGE_TABS } = await load("tabs_manage.js");
+const { esc, LedGrid, STYLE, DURATIONS, animate, TYPE_LABELS } = ui;
+
+const ORIGIN = { page: "from Curtain Studio", manual: "by a service / automation", schedule: "by the schedule" };
+const PREF = "curtain_studio.prefs";
+
+function prefs() {
+  try {
+    return { realSpeed: true, tab: "effects", duration: "", ...JSON.parse(localStorage.getItem(PREF) || "{}") };
+  } catch {
+    return { realSpeed: true, tab: "effects", duration: "" };
+  }
+}
+
+function hhmm(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const now = new Date();
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return t;
+  const tomorrow = new Date(now.getTime() + 86400000);
+  if (d.toDateString() === tomorrow.toDateString()) return `tomorrow ${t}`;
+  return `${d.toLocaleDateString([], { weekday: "short" })} ${t}`;
+}
+
+class CurtainStudioPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this.prefs = prefs();
+    this.tabs = {};
+    this.library = { items: [], playlists: [] };
+    this.schedule = null;
+    this._listeners = new Set();
+    // HA may set these before the element is upgraded; the own properties
+    // would then hide the setters below, so re-apply them through the class.
+    for (const key of ["narrow", "panel", "route", "hass"]) {
+      if (Object.prototype.hasOwnProperty.call(this, key)) {
+        const value = this[key];
+        delete this[key];
+        this[key] = value;
+      }
+    }
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) this._init();
+  }
+  get hass() {
+    return this._hass;
+  }
+  set narrow(v) {
+    this._narrow = v;
+  }
+  get isAdmin() {
+    return !!this._hass?.user?.is_admin;
+  }
+
+  savePrefs(patch) {
+    Object.assign(this.prefs, patch);
+    try {
+      localStorage.setItem(PREF, JSON.stringify(this.prefs));
+    } catch {}
+  }
+
+  $(id) {
+    return this.shadowRoot.getElementById(id);
+  }
+
+  // ------------------------------------------------------------------ setup
+  async _init() {
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style>
+      <div class="top"><ha-menu-button></ha-menu-button><h1>Curtain Studio</h1></div>
+      <div id="body"><div class="layout"><div class="card stage">Loading…</div></div></div>
+      <div class="toast" id="toast"></div>`;
+    const menu = this.shadowRoot.querySelector("ha-menu-button");
+    menu.hass = this._hass;
+    menu.narrow = this._narrow;
+    try {
+      this.info = await this._hass.callWS({ type: "curtain_studio/info" });
+    } catch (e) {
+      this.$("body").innerHTML = `<div class="layout"><div class="card stage"><div class="errbar">${esc(e.message)}</div></div></div>`;
+      return;
+    }
+    if (!this.info.curtains.length) {
+      this.$("body").innerHTML = `<div class="layout"><div class="card stage"><div class="empty"><ha-icon icon="mdi:string-lights-off"></ha-icon>
+        No curtain yet. Add the <b>Curtain Studio</b> integration in Settings → Devices &amp; services.</div></div></div>`;
+      return;
+    }
+    this.catalogue = this._hass.callWS({ type: "curtain_studio/catalogue" });
+    this._render();
+    this._selectCurtain(this.info.curtains[0].address);
+    this._subscribeShared();
+  }
+
+  disconnectedCallback() {
+    for (const k of ["_unsub", "_unsubLib", "_unsubSched"]) {
+      this[k]?.then((u) => u()).catch(() => {});
+      this[k] = null;
+    }
+    this._stopAnim?.();
+  }
+  connectedCallback() {
+    if (this._hass && this.curtain && !this._unsub) {
+      this._selectCurtain(this.curtain);
+      this._subscribeShared();
+    }
+  }
+
+  _subscribeShared() {
+    this._unsubLib = this._hass.connection.subscribeMessage((lib) => {
+      this.library = lib;
+      this.emit("library");
+    }, { type: "curtain_studio/library/subscribe" });
+    this._unsubSched = this._hass.connection.subscribeMessage((s) => {
+      this.schedule = s;
+      this._renderSched();
+      this.emit("schedule");
+    }, { type: "curtain_studio/schedule/subscribe" });
+  }
+
+  /** Tabs listen to shared data changes ("library", "schedule", "snapshot"). */
+  on(fn) {
+    this._listeners.add(fn);
+  }
+  emit(what) {
+    for (const fn of this._listeners) {
+      try {
+        fn(what);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  }
+
+  _selectCurtain(address) {
+    this.curtain = address;
+    this._unsub?.then((u) => u()).catch(() => {});
+    this._unsub = this._hass.connection.subscribeMessage((snap) => this._onSnapshot(snap), {
+      type: "curtain_studio/subscribe",
+      curtain: address,
+    });
+  }
+
+  _render() {
+    const all = [...CREATE_TABS, null, ...MANAGE_TABS];
+    for (const T of all) if (T) this.tabs[T.id] = new T(this);
+    const multi = this.info.curtains.length > 1;
+    this.$("body").innerHTML = `
+    <div class="layout">
+      <div class="card stage">
+        ${multi ? `<select id="curtain">${this.info.curtains.map((c) => `<option value="${esc(c.address)}">${esc(c.name)}</option>`).join("")}</select>` : ""}
+        <div class="screen">
+          <canvas class="grid" id="stage"></canvas>
+          <button class="pill live" id="pill"><span class="dot"></span><span id="pilltext">Live</span></button>
+        </div>
+        <div class="now">
+          <div class="what"><div class="name" id="nowname">–</div><div class="sub" id="nowsub"></div></div>
+          <button class="iconbtn" id="stop" title="Stop (keep the last picture)"><ha-icon icon="mdi:stop"></ha-icon></button>
+          <button class="iconbtn" id="off" title="Turn the curtain off"><ha-icon icon="mdi:power"></ha-icon></button>
+        </div>
+        <div class="slider"><ha-icon icon="mdi:brightness-6"></ha-icon><input type="range" id="brightness" min="1" max="100"><output id="bval"></output></div>
+        <div class="errbar hide" id="error"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span id="errtext"></span></div>
+        <div class="schedbox" id="sched"></div>
+        <details class="stats"><summary>Connection details ▾</summary>
+          <div class="statgrid">
+            <div class="stat"><b id="s_up">–</b>last upload s</div>
+            <div class="stat"><b id="s_avg">–</b>average s</div>
+            <div class="stat"><b id="s_fps">–</b>frames / s</div>
+            <div class="stat"><b id="s_frames">–</b>frames sent</div>
+            <div class="stat"><b id="s_prof">–</b>speed profile</div>
+            <div class="stat"><b id="s_state">–</b>engine</div>
+          </div>
+        </details>
+      </div>
+      <div class="card work">
+        <nav class="tabbar" id="tabbar">${all
+          .map((T) => (T ? `<button data-tab="${T.id}" title="${esc(T.label)}"><ha-icon icon="${T.icon}"></ha-icon><span>${esc(T.label)}</span></button>` : `<div class="sep"></div>`))
+          .join("")}</nav>
+        ${Object.values(this.tabs).map((t) => `<section class="pane hide" data-pane="${t.constructor.id}"></section>`).join("")}
+        <div class="dock hide" id="dock">
+          <canvas class="mini" id="dockmini" title="Back to the big preview"></canvas>
+          <div class="grow" id="docktext"></div>
+          <select id="dur" title="How long">${DURATIONS.map(([v, l]) => `<option value="${v}" ${v === this.prefs.duration ? "selected" : ""}>${l}</option>`).join("")}</select>
+          <button class="sec" id="save" title="Save to library"><ha-icon icon="mdi:bookmark-plus-outline"></ha-icon><span class="wide">Save</span></button>
+          <button class="act" id="show"><ha-icon icon="mdi:play"></ha-icon>Show<span class="wide">&nbsp;on curtain</span></button>
+        </div>
+      </div>
+    </div>`;
+
+    this.stage = new LedGrid(this.$("stage"));
+    // Phones: a small copy of the stage in the bottom bar, since the big one scrolls away.
+    const mini = new LedGrid(this.$("dockmini"), { mini: true });
+    const setStage = this.stage.set.bind(this.stage);
+    this.stage.set = (frame) => {
+      setStage(frame);
+      if (this.$("dockmini").offsetWidth) mini.set(frame);
+    };
+    this.$("dockmini").addEventListener("click", () => this.$("stage").scrollIntoView({ behavior: "smooth", block: "center" }));
+    this.$("curtain")?.addEventListener("change", (ev) => this._selectCurtain(ev.target.value));
+    this.$("pill").addEventListener("click", () => this.previewing && this.stopPreview());
+    this.$("stop").addEventListener("click", () => this.call("stop", {}).then(() => this.toast("Stopped")));
+    this.$("off").addEventListener("click", () => this.play({ type: "off" }, null, "Curtain off"));
+    const br = this.$("brightness");
+    br.addEventListener("input", () => (this.$("bval").textContent = br.value + "%"));
+    br.addEventListener("change", () => this.call("settings", { brightness: Number(br.value) }));
+    this.$("tabbar").addEventListener("click", (ev) => {
+      const t = ev.target.closest("button[data-tab]")?.dataset.tab;
+      if (t) this.openTab(t);
+    });
+    this.$("dur").addEventListener("change", (ev) => this.savePrefs({ duration: ev.target.value }));
+    this.$("show").addEventListener("click", () => this._dockShow());
+    this.$("save").addEventListener("click", () => this._dockSave());
+    this.shadowRoot.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && this.previewing) this.stopPreview();
+    });
+
+    for (const t of Object.values(this.tabs)) {
+      const pane = this.shadowRoot.querySelector(`[data-pane="${t.constructor.id}"]`);
+      t.pane = pane;
+    }
+    this.openTab(this.tabs[this.prefs.tab] ? this.prefs.tab : "effects");
+  }
+
+  openTab(id, payload) {
+    const tab = this.tabs[id];
+    if (!tab) return;
+    if (this.current && this.current !== tab) this.current.hide?.();
+    this.current = tab;
+    this.savePrefs({ tab: id });
+    if (!tab._mounted) {
+      tab._mounted = true;
+      tab.pane.innerHTML = tab.html();
+      tab.mount();
+    }
+    this.$("tabbar").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === id));
+    this.shadowRoot.querySelectorAll("[data-pane]").forEach((p) => p.classList.toggle("hide", p !== tab.pane));
+    tab.show?.(payload);
+    this.updateDock();
+  }
+
+  // ---------------------------------------------------------------- the dock
+  updateDock() {
+    const tab = this.current;
+    const dock = this.$("dock");
+    const has = tab && tab.constructor.dock !== false;
+    dock.classList.toggle("hide", !has);
+    if (!has) return;
+    const action = tab.action?.();
+    this.$("show").disabled = !action;
+    this.$("save").disabled = !action || !this.isAdmin || ["off", "playlist", "item"].includes(action?.type);
+    this.$("save").classList.toggle("hide", tab.constructor.noSave === true);
+    this.$("docktext").textContent = action ? tab.describe?.() || TYPE_LABELS[action.type] : tab.emptyText || "Pick something to show";
+  }
+  async _dockShow() {
+    const action = this.current?.action?.();
+    if (!action) return;
+    const v = this.$("dur").value;
+    await this.play(action, v ? Number(v) : null, this.current.describe?.());
+  }
+  async _dockSave() {
+    const action = this.current?.action?.();
+    if (!action) return;
+    await this.saveToLibrary(action, this.current.suggestName?.() || this.current.describe?.() || "My design", {
+      id: this.current.editingId?.() || null,
+    });
+  }
+
+  // ------------------------------------------------------------------ actions
+  async ws(msg, { quiet = false } = {}) {
+    try {
+      return await this._hass.callWS(msg);
+    } catch (e) {
+      if (!quiet) this.toast(e.message || String(e), true);
+      throw e;
+    }
+  }
+  async call(service, data, returnResponse = false) {
+    try {
+      return await this._hass.callService("curtain_studio", service, { curtain: this.curtain, ...data }, undefined, true, returnResponse);
+    } catch (e) {
+      this.toast(e.message || String(e), true);
+      throw e;
+    }
+  }
+  async play(action, duration = null, label = null) {
+    this.stopPreview();
+    try {
+      await this.ws({
+        type: "curtain_studio/play_action",
+        curtain: this.curtain,
+        action,
+        ...(duration ? { duration } : {}),
+        ...(label ? { name: String(label).slice(0, 80) } : {}),
+      });
+      const what = label || TYPE_LABELS[action.type] || "it";
+      this.toast(action.type === "off" ? "Curtain off" : `Showing ${what}${duration ? ` for ${DURATIONS.find(([v]) => Number(v) === duration)?.[1] || duration + " s"}` : ""}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async saveToLibrary(action, name, { id = null } = {}) {
+    const res = await ui.dialog(this.shadowRoot, {
+      heading: id ? "Update library item" : "Save to library",
+      fields: [
+        { key: "name", label: "Name", value: name },
+        { key: "favorite", label: "Favourite ★", type: "checkbox", value: false },
+        ...(id ? [{ key: "copy", label: "Save as a new copy instead", type: "checkbox", value: false }] : []),
+      ],
+      ok: "Save",
+    });
+    if (!res || !res.name) return null;
+    try {
+      const out = await this.ws({ type: "curtain_studio/library/save", name: res.name, action, ...(id && !res.copy ? { item_id: id } : {}), favorite: res.favorite });
+      this.toast(`Saved “${res.name}” to the library`);
+      return out.item_id;
+    } catch {
+      return null;
+    }
+  }
+
+  toast(text, err = false) {
+    const t = this.$("toast");
+    if (!t) return;
+    t.textContent = text;
+    t.classList.toggle("err", !!err);
+    t.classList.add("show");
+    clearTimeout(this._toastT);
+    this._toastT = setTimeout(() => t.classList.remove("show"), err ? 5000 : 2400);
+  }
+
+  // ---------------------------------------------------------------- preview
+  /** Minimum ms per streamed frame so previews match what the curtain can do. */
+  get curtainMs() {
+    if (!this.prefs.realSpeed) return 0;
+    const avg = this.snapshot?.status?.avg_upload_s;
+    return Math.min(3500, Math.max(300, (avg || 0.6) * 1000));
+  }
+  previewFrames(frames, durations, { streamed = true, label = "Preview" } = {}) {
+    this._stopAnim?.();
+    if (!frames?.length) return;
+    this.previewing = true;
+    this._pill(label);
+    this._stopAnim = animate(this.stage, frames, durations, streamed ? this.curtainMs : 0);
+  }
+  async previewAction(action, { label = "Preview" } = {}) {
+    const serial = (this._pv = (this._pv || 0) + 1);
+    try {
+      const res = await this.ws({ type: "curtain_studio/preview_action", action, frames: 60 }, { quiet: true });
+      if (serial !== this._pv) return res;
+      if (res.native) {
+        this.stopPreview();
+        this._pill("Plays on the curtain only", true);
+      } else this.previewFrames(res.frames, res.durations, { streamed: res.streamed, label });
+      return res;
+    } catch (e) {
+      if (serial === this._pv) this._pill(e.message || "Preview failed", true);
+      return null;
+    }
+  }
+  stopPreview() {
+    this._pv = (this._pv || 0) + 1;
+    this._stopAnim?.();
+    this._stopAnim = null;
+    this.previewing = false;
+    this._pill();
+    if (this.snapshot) this.stage.set(this.snapshot.frame);
+  }
+  _pill(label, note = false) {
+    const pill = this.$("pill");
+    if (!pill) return;
+    if (!this.previewing && !note) {
+      pill.className = "pill live";
+      this.$("pilltext").textContent = "Live on curtain";
+      pill.title = "";
+      return;
+    }
+    pill.className = "pill preview";
+    this.$("pilltext").textContent = `${label} · not sent  ✕`;
+    pill.title = "Back to what the curtain shows";
+    if (note) this.previewing = true;
+  }
+
+  // --------------------------------------------------------------- snapshot
+  _onSnapshot(snap) {
+    this.snapshot = snap;
+    if (!this.previewing) this.stage.set(snap.frame);
+    const s = snap.status;
+    const showing = s.item || s.job;
+    this.$("nowname").textContent = showing ? showing : s.state === "idle" ? "Nothing running" : s.state;
+    const parts = [];
+    if (s.state === "playing") parts.push("Playing");
+    else if (s.state === "testing") parts.push("Speed test");
+    else parts.push(showing ? "Finished – last picture stays" : "Idle");
+    if (s.origin && ORIGIN[s.origin] && showing) parts.push(ORIGIN[s.origin]);
+    this.$("nowsub").textContent = parts.join(" · ");
+    this.$("error").classList.toggle("hide", !s.error);
+    this.$("errtext").textContent = s.error || "";
+    const br = this.$("brightness");
+    if (this.shadowRoot.activeElement !== br) br.value = snap.brightness;
+    this.$("bval").textContent = snap.brightness + "%";
+    const set = (id, v) => (this.$(id).textContent = v ?? "–");
+    set("s_up", s.last_upload_s);
+    set("s_avg", s.avg_upload_s);
+    set("s_fps", s.fps);
+    set("s_frames", s.frames_sent);
+    set("s_prof", snap.profile);
+    set("s_state", s.state);
+    this._renderSched();
+    this.emit("snapshot");
+  }
+
+  _renderSched() {
+    const box = this.$("sched");
+    if (!box) return;
+    const sc = this.schedule;
+    if (!sc) {
+      box.innerHTML = "";
+      return;
+    }
+    const on = sc.config.enabled;
+    const st = sc.status || {};
+    const origin = this.snapshot?.status?.origin;
+    let text;
+    if (!sc.config.rules.length) text = `<b>Schedule</b><br><span class="muted">No rules yet</span>`;
+    else if (!on) text = `<b>Schedule is off</b><br><span class="muted">${sc.config.rules.length} rule${sc.config.rules.length > 1 ? "s" : ""} waiting</span>`;
+    else {
+      const now = st.active ? `Now: <b>${esc(st.active)}</b>${st.until ? ` until ${hhmm(st.until)}` : ""}` : "Nothing scheduled right now";
+      const next = st.next ? `<br><span class="muted">Next: ${esc(st.next)} · ${hhmm(st.next_at)}</span>` : "";
+      text = now + next;
+    }
+    const override = on && origin && origin !== "schedule" && (st.active || sc.config.fallback);
+    box.innerHTML = `<ha-icon icon="mdi:calendar-clock"></ha-icon><div class="grow">${text}${
+      override ? `<br><span class="muted">Paused by a manual show · </span><button class="link" id="resume">Resume</button>` : ""
+    }</div>${
+      sc.config.rules.length
+        ? `<label class="switch" title="Schedule on/off"><input type="checkbox" id="schedon" ${on ? "checked" : ""} ${this.isAdmin ? "" : "disabled"}><span></span></label>`
+        : `<button class="link" id="schedgo">Set up</button>`
+    }`;
+    box.querySelector("#resume")?.addEventListener("click", () => this.ws({ type: "curtain_studio/schedule/resume" }).then(() => this.toast("Schedule resumed")));
+    box.querySelector("#schedgo")?.addEventListener("click", () => this.openTab("schedule"));
+    box.querySelector("#schedon")?.addEventListener("change", (ev) => this.setScheduleEnabled(ev.target.checked));
+  }
+  async setScheduleEnabled(enabled) {
+    const cfg = this.schedule.config;
+    try {
+      await this.ws({ type: "curtain_studio/schedule/save", config: { enabled, rules: cfg.rules, fallback: cfg.fallback } });
+      this.toast(enabled ? "Schedule on" : "Schedule off");
+    } catch {
+      this._renderSched();
+    }
+  }
+}
+
+if (!customElements.get("curtain-studio-panel")) customElements.define("curtain-studio-panel", CurtainStudioPanel);

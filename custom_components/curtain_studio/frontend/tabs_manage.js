@@ -1,0 +1,881 @@
+// Curtain Studio – library + playlists, weekly schedule, settings.
+const V = new URL(import.meta.url).search;
+const ui = await import(new URL(`./ui.js${V}`, import.meta.url).href);
+const { Tab, thumb, animate, debounce, esc, title, segHtml, wireControls, rangeHtml, wireRange, TYPE_LABELS, TYPE_ICONS, dialog } = ui;
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const RULE_COLORS = ["#ef5350", "#ffa726", "#d4e157", "#66bb6a", "#26c6da", "#42a5f5", "#7e57c2", "#ec407a", "#8d6e63", "#26a69a"];
+
+function fmtSeconds(s) {
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.round((s / 60) * 10) / 10} min`;
+  return `${Math.round((s / 3600) * 10) / 10} h`;
+}
+
+// ------------------------------------------------------------ action helpers
+async function actionLabel(app, a) {
+  if (!a) return "Keep what is showing";
+  const cat = await app.catalogue;
+  switch (a.type) {
+    case "item":
+      return app.library.items.find((i) => i.id === a.id)?.name || "Missing library item";
+    case "playlist":
+      return `Playlist · ${app.library.playlists.find((p) => p.id === a.id)?.name || "missing"}`;
+    case "effect":
+      return cat.effects.find((e) => e.id === a.effect)?.name || a.effect;
+    case "gallery":
+      return cat.gallery.find((g) => g.id === a.id)?.name || a.id;
+    case "scene":
+      return `Scene ${a.scene}${app.info.scene_names?.[a.scene] ? " · " + app.info.scene_names[a.scene] : ""}`;
+    case "clock":
+      return `Clock (${a.style || "big"})`;
+    case "music":
+      return `Music · mode ${a.mode || 1}`;
+    case "off":
+      return "Turn the curtain off";
+    case "text":
+      return `Text “${String(a.text || "").slice(0, 24)}”`;
+    default:
+      return TYPE_LABELS[a.type] || a.type;
+  }
+}
+function keyOf(a) {
+  if (!a) return "none";
+  switch (a.type) {
+    case "item":
+      return `item:${a.id}`;
+    case "playlist":
+      return `playlist:${a.id}`;
+    case "effect":
+      return a.params && Object.keys(a.params).length ? "custom" : `effect:${a.effect}`;
+    case "gallery":
+      return a.movement && a.movement !== "still" ? "custom" : `gallery:${a.id}`;
+    case "scene":
+      return `scene:${a.scene}`;
+    case "clock":
+      return `clock:${a.style || "big"}`;
+    case "music":
+      return `music:${a.mode || 1}`;
+    case "off":
+      return "off";
+    default:
+      return "custom";
+  }
+}
+function actionFromKey(key, current) {
+  if (key === "none") return null;
+  if (key === "custom") return current;
+  if (key === "off") return { type: "off" };
+  const [t, v] = key.split(":");
+  if (t === "item" || t === "playlist") return { type: t, id: v };
+  if (t === "effect") return { type: "effect", effect: v, params: {} };
+  if (t === "gallery") return { type: "gallery", id: v };
+  if (t === "scene") return { type: "scene", scene: Number(v), speed: 50 };
+  if (t === "clock") return { type: "clock", style: v, hours_color: "white", minutes_color: "yellow" };
+  if (t === "music") return { type: "music", mode: Number(v), sensitivity: 60, color: "auto" };
+  return current;
+}
+async function pickerHtml(app, id, current, { allowNone = false } = {}) {
+  const cat = await app.catalogue;
+  const key = keyOf(current);
+  const opt = (v, l) => `<option value="${esc(v)}" ${v === key ? "selected" : ""}>${esc(l)}</option>`;
+  const lib = app.library;
+  const names = app.info.scene_names || {};
+  let html = `<select id="${id}" style="max-width:100%">`;
+  if (allowNone) html += opt("none", "Keep whatever is showing");
+  if (key === "custom") html += opt("custom", `This design: ${await actionLabel(app, current)}`);
+  if (lib.items.length) html += `<optgroup label="Library">${lib.items.map((i) => opt(`item:${i.id}`, (i.favorite ? "★ " : "") + i.name)).join("")}</optgroup>`;
+  if (lib.playlists.length) html += `<optgroup label="Playlists">${lib.playlists.map((p) => opt(`playlist:${p.id}`, p.name)).join("")}</optgroup>`;
+  html += `<optgroup label="Basics">${opt("clock:big", "Clock (big)")}${opt("clock:small", "Clock (small)")}${opt("music:1", "Music (microphone)")}${opt("off", "Turn the curtain off")}</optgroup>`;
+  html += `<optgroup label="Effects">${cat.effects.map((e) => opt(`effect:${e.id}`, e.name)).join("")}</optgroup>`;
+  html += `<optgroup label="Gallery">${cat.gallery.map((g) => opt(`gallery:${g.id}`, g.name)).join("")}</optgroup>`;
+  html += `<optgroup label="Built-in scenes">${Array.from({ length: app.info.scenes || 106 }, (_, i) => opt(`scene:${i + 1}`, `Scene ${i + 1}${names[i + 1] ? " · " + names[i + 1] : ""}`)).join("")}</optgroup>`;
+  return html + `</select>`;
+}
+
+// ===================================================================== Library
+class LibraryTab extends Tab {
+  static id = "library";
+  static label = "Library";
+  static icon = "mdi:bookshelf";
+  static noSave = true;
+  constructor(app) {
+    super(app);
+    this.sub = "items";
+    this.filter = "all";
+    this.q = "";
+    this.sel = null;
+    this.pl = null; // playlist draft
+    this.prev = {};
+    app.on((what) => what === "library" && this._mounted && this._refresh());
+  }
+  html() {
+    return `<div class="row" style="margin-top:0">${segHtml("lb_sub", [["items", "Saved designs"], ["playlists", "Playlists"]], "items")}
+        <span style="flex:1"></span>
+        ${this.app.isAdmin ? `<button class="sec" id="lb_import" title="Copy the designs saved in the Hello Fairy studio"><ha-icon icon="mdi:import"></ha-icon>Import from Hello Fairy</button>` : ""}</div>
+      <div data-sub="items">
+        <div class="filters" id="lb_f"></div>
+        <div class="grid-thumbs" id="lb_grid" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr))"></div>
+        <div class="paramsbox hide" id="lb_detail"></div>
+      </div>
+      <div data-sub="playlists" class="hide">
+        <div class="plgrid">
+          <div><div class="list" id="pl_list"></div><button class="sec" id="pl_new" style="margin-top:8px"><ha-icon icon="mdi:playlist-plus"></ha-icon>New playlist</button></div>
+          <div id="pl_edit"></div>
+        </div>
+      </div>`;
+  }
+  mount() {
+    wireControls(this.pane, (name, v) => {
+      if (name !== "lb_sub") return;
+      this.sub = v;
+      this.$$("[data-sub]").forEach((s) => s.classList.toggle("hide", s.dataset.sub !== v));
+      this.app.stopPreview();
+      this.changed();
+    });
+    this.$("#lb_import")?.addEventListener("click", async () => {
+      try {
+        const r = await this.app.ws({ type: "curtain_studio/library/import_hello_fairy" });
+        this.app.toast(r.added ? `Imported ${r.added} design${r.added > 1 ? "s" : ""}` : "Nothing new to import");
+      } catch {}
+    });
+    this.$("#pl_new").addEventListener("click", () => this._editPlaylist(null));
+    this._refresh();
+  }
+  show() {
+    if (this.sel) this.app.previewAction({ type: "item", id: this.sel }, { label: this._item(this.sel)?.name });
+  }
+  _item(id) {
+    return this.app.library.items.find((i) => i.id === id);
+  }
+  _refresh() {
+    const items = this.app.library.items;
+    if (this.sel && !this._item(this.sel)) this.sel = null;
+    // filters
+    const types = [...new Set(items.map((i) => i.action.type))];
+    const fs = [["all", "All", items.length], ["fav", "★ Favourites", items.filter((i) => i.favorite).length], ...types.map((t) => [t, TYPE_LABELS[t] || t, items.filter((i) => i.action.type === t).length])];
+    if (!fs.some(([k]) => k === this.filter)) this.filter = "all";
+    this.$("#lb_f").innerHTML =
+      fs.map(([k, l, n]) => `<button class="fchip ${k === this.filter ? "on" : ""}" data-f="${k}">${esc(l)}<span class="n">${n}</span></button>`).join("") +
+      `<input type="search" id="lb_q" placeholder="Search…" value="${esc(this.q)}" style="margin-left:auto;width:150px">`;
+    this.$("#lb_f").onclick = (ev) => {
+      const b = ev.target.closest("[data-f]");
+      if (!b) return;
+      this.filter = b.dataset.f;
+      this._refresh();
+    };
+    this.$("#lb_q").oninput = (ev) => {
+      this.q = ev.target.value.toLowerCase();
+      this._grid();
+    };
+    this._grid();
+    this._detail();
+    this._plList();
+    if (this.pl) {
+      const saved = this.pl.id && this.app.library.playlists.find((p) => p.id === this.pl.id);
+      if (this.pl.id && !saved) this.pl = null;
+      this._plEditor();
+    }
+    this.changed();
+  }
+  _grid() {
+    const list = this.app.library.items
+      .filter((i) => this.filter === "all" || (this.filter === "fav" ? i.favorite : i.action.type === this.filter))
+      .filter((i) => !this.q || i.name.toLowerCase().includes(this.q))
+      .sort((a, b) => (b.favorite - a.favorite) || String(b.updated || "").localeCompare(String(a.updated || "")));
+    const grid = this.$("#lb_grid");
+    if (!this.app.library.items.length) {
+      grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><ha-icon icon="mdi:bookmark-outline"></ha-icon>Nothing saved yet.<br>
+        Make something in any tab and press <b>Save</b> – it lands here, ready for playlists and the schedule.</div>`;
+      return;
+    }
+    if (!list.length) {
+      grid.innerHTML = `<div class="empty" style="grid-column:1/-1">No matches.</div>`;
+      return;
+    }
+    grid.innerHTML = list
+      .map(
+        (i) => `<button class="tile ${i.id === this.sel ? "on" : ""}" data-id="${i.id}"><canvas></canvas>
+        <div class="corner">${i.favorite ? `<span class="tag" style="background:rgba(255,193,7,.9);color:#000">★</span>` : ""}<span class="tag"><ha-icon icon="${TYPE_ICONS[i.action.type] || "mdi:circle"}" style="--mdc-icon-size:11px"></ha-icon></span></div>
+        <div class="t" style="font-size:12px">${esc(i.name)}</div></button>`,
+      )
+      .join("");
+    grid.querySelectorAll(".tile").forEach((tile) => {
+      const item = this._item(tile.dataset.id);
+      const canvas = tile.querySelector("canvas");
+      const g = thumb(canvas, item.thumb);
+      let stop = null;
+      tile.addEventListener("mouseenter", async () => {
+        const res = await this._prev(item);
+        if (res?.frames?.length > 1 && tile.matches(":hover")) stop = animate(g, res.frames, res.durations, 120);
+      });
+      tile.addEventListener("mouseleave", () => {
+        stop?.();
+        g.set(item.thumb);
+      });
+      tile.addEventListener("click", () => this._select(item.id));
+      tile.addEventListener("dblclick", () => this.app.play({ type: "item", id: item.id }, null, item.name));
+    });
+  }
+  _prev(item) {
+    const k = `${item.id}:${item.updated}`;
+    if (!this.prev[k])
+      this.prev[k] = this.app
+        .ws({ type: "curtain_studio/preview_action", action: { type: "item", id: item.id }, frames: 24 }, { quiet: true })
+        .catch(() => null);
+    return this.prev[k];
+  }
+  _select(id) {
+    this.sel = id;
+    this.$$("#lb_grid .tile").forEach((t) => t.classList.toggle("on", t.dataset.id === id));
+    this._detail();
+    const item = this._item(id);
+    this.app.previewAction({ type: "item", id }, { label: item.name });
+    this.changed();
+  }
+  async _detail() {
+    const box = this.$("#lb_detail");
+    const item = this.sel && this._item(this.sel);
+    box.classList.toggle("hide", !item);
+    if (!item) return;
+    const t = item.action.type;
+    const editable = ["picture", "animation", "effect", "text", "gallery"].includes(t);
+    const admin = this.app.isAdmin;
+    const info = [TYPE_LABELS[t] || t];
+    if (t === "animation") info.push(`${item.action.frame_count} frames`);
+    if (t !== "item") info.push(await actionLabel(this.app, item.action));
+    box.innerHTML = `<h3 style="gap:6px"><ha-icon icon="${TYPE_ICONS[t]}"></ha-icon>${esc(item.name)}</h3>
+      <div class="hint">${esc([...new Set(info)].join(" · "))}${item.updated ? ` · saved ${new Date(item.updated).toLocaleDateString()}` : ""}</div>
+      <div class="row">
+        <button class="act" data-a="play"><ha-icon icon="mdi:play"></ha-icon>Show now</button>
+        ${editable ? `<button class="sec" data-a="edit"><ha-icon icon="mdi:pencil-outline"></ha-icon>Open in editor</button>` : ""}
+        ${admin ? `<button class="sec" data-a="fav"><ha-icon icon="${item.favorite ? "mdi:star" : "mdi:star-outline"}"></ha-icon>${item.favorite ? "Unfavourite" : "Favourite"}</button>
+        <button class="sec" data-a="rename"><ha-icon icon="mdi:rename-outline"></ha-icon>Rename</button>
+        <button class="sec" data-a="pl"><ha-icon icon="mdi:playlist-plus"></ha-icon>Add to playlist</button>
+        <button class="sec" data-a="del" style="color:var(--error-color,#c62828)"><ha-icon icon="mdi:delete-outline"></ha-icon>Delete</button>` : ""}
+      </div>
+      <div class="hint">Automation: <code>curtain_studio.play</code> with <code>item: "${esc(item.name)}"</code></div>`;
+    box.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () => this._do(b.dataset.a, item)));
+  }
+  async _do(a, item) {
+    const app = this.app;
+    if (a === "play") return app.play({ type: "item", id: item.id }, null, item.name);
+    if (a === "fav") return app.ws({ type: "curtain_studio/library/update", item_id: item.id, favorite: !item.favorite });
+    if (a === "rename") {
+      const r = await dialog(app.shadowRoot, { heading: "Rename", fields: [{ key: "name", label: "Name", value: item.name }], ok: "Rename" });
+      if (r?.name) await app.ws({ type: "curtain_studio/library/update", item_id: item.id, name: r.name });
+      return;
+    }
+    if (a === "del") {
+      const used = app.library.playlists.filter((p) => p.steps.some((s) => s.item === item.id)).length;
+      const r = await dialog(app.shadowRoot, {
+        heading: `Delete “${item.name}”?`,
+        body: used ? `It is also removed from ${used} playlist${used > 1 ? "s" : ""}. Schedule rules that use it stop working.` : "This cannot be undone.",
+        ok: "Delete",
+        danger: true,
+      });
+      if (r) {
+        await app.ws({ type: "curtain_studio/library/delete", item_id: item.id });
+        app.toast("Deleted");
+      }
+      return;
+    }
+    if (a === "pl") {
+      if (!app.library.playlists.length) {
+        this.pl = { id: null, name: "My playlist", steps: [{ item: item.id, seconds: 60 }], loop: true, shuffle: false };
+        this._openPlaylists();
+        return;
+      }
+      const r = await dialog(app.shadowRoot, {
+        heading: `Add “${item.name}” to a playlist`,
+        fields: [
+          { key: "pl", label: "Playlist", type: "select", options: app.library.playlists.map((p) => [p.id, p.name]), value: app.library.playlists[0].id },
+          { key: "sec", label: "Show it for (seconds)", type: "number", value: 60, min: 3, max: 86400 },
+        ],
+        ok: "Add",
+      });
+      if (!r) return;
+      const p = app.library.playlists.find((x) => x.id === r.pl);
+      if (!p) return;
+      try {
+        await app.ws({
+          type: "curtain_studio/playlist/save",
+          playlist_id: p.id,
+          name: p.name,
+          loop: p.loop,
+          shuffle: p.shuffle,
+          steps: [...p.steps, { item: item.id, seconds: Math.max(3, Number(r.sec) || 60) }],
+        });
+        app.toast(`Added to “${p.name}”`);
+      } catch {}
+      return;
+    }
+    if (a === "edit") {
+      const full = await app.ws({ type: "curtain_studio/library/get", item_id: item.id });
+      const act = full.action;
+      if (act.type === "picture") app.openTab("draw", { frames: [act.frame], itemId: item.id, name: item.name });
+      else if (act.type === "animation") app.openTab("draw", { frames: act.frames, durations: act.durations, itemId: item.id, name: item.name });
+      else if (act.type === "effect") {
+        app.openTab("effects");
+        await app.catalogue;
+        app.tabs.effects.load(act);
+      } else if (act.type === "text") {
+        app.openTab("text");
+        app.tabs.text.load(act);
+      } else if (act.type === "gallery") {
+        app.openTab("gallery");
+        await app.catalogue;
+        const e = app.tabs.gallery.entries?.find((g) => g.id === act.id);
+        if (e) app.tabs.gallery.select(e);
+      }
+    }
+  }
+  _openPlaylists() {
+    this.sub = "playlists";
+    ui.setSeg(this.pane, "lb_sub", "playlists");
+    this.$$("[data-sub]").forEach((s) => s.classList.toggle("hide", s.dataset.sub !== "playlists"));
+    this._plList();
+    this._plEditor();
+    this.changed();
+  }
+
+  // ---- playlists
+  _plList() {
+    const list = this.$("#pl_list");
+    const pls = this.app.library.playlists;
+    list.innerHTML = pls.length
+      ? pls
+          .map((p) => {
+            const total = p.steps.reduce((a, s) => a + s.seconds, 0);
+            return `<div class="li ${this.pl?.id === p.id ? "on" : ""}" data-id="${p.id}" style="cursor:pointer">
+            <ha-icon icon="mdi:playlist-play"></ha-icon><div class="grow"><div class="t">${esc(p.name)}</div>
+            <div class="d">${p.steps.length} step${p.steps.length === 1 ? "" : "s"} · ${fmtSeconds(total)}${p.loop ? " · loops" : ""}${p.shuffle ? " · shuffle" : ""}</div></div></div>`;
+          })
+          .join("")
+      : `<div class="hint">No playlists yet.</div>`;
+    list.querySelectorAll(".li").forEach((li) => li.addEventListener("click", () => this._editPlaylist(li.dataset.id)));
+  }
+  _editPlaylist(id) {
+    const p = id && this.app.library.playlists.find((x) => x.id === id);
+    this.pl = p ? clone(p) : { id: null, name: "New playlist", steps: [], loop: true, shuffle: false };
+    this.plDirty = !p;
+    this._plList();
+    this._plEditor();
+    this.changed();
+  }
+  _plEditor() {
+    const box = this.$("#pl_edit");
+    const pl = this.pl;
+    if (!pl) {
+      box.innerHTML = `<div class="empty"><ha-icon icon="mdi:playlist-music-outline"></ha-icon>A playlist plays saved designs one after another –<br>e.g. a tree, then snow, then the clock, round and round.</div>`;
+      return;
+    }
+    const items = this.app.library.items;
+    const admin = this.app.isAdmin;
+    const total = pl.steps.reduce((a, s) => a + Number(s.seconds || 0), 0);
+    box.innerHTML = `<div class="row" style="margin-top:0"><input type="text" id="pl_name" value="${esc(pl.name)}" maxlength="80" style="flex:1;font-size:16px">
+        ${this.plDirty ? `<span class="tag" style="background:var(--warning-color,#ef6c00)">unsaved</span>` : ""}</div>
+      <div class="list" id="pl_steps">${
+        pl.steps.length
+          ? pl.steps
+              .map((s, i) => {
+                const it = items.find((x) => x.id === s.item);
+                return `<div class="li" data-i="${i}"><canvas></canvas><div class="grow"><div class="t">${esc(it?.name || "Missing item")}</div>
+              <div class="d">${it ? TYPE_LABELS[it.action.type] : ""}</div></div>
+              <input type="number" data-sec="${i}" value="${s.seconds}" min="3" max="86400" title="seconds" style="width:80px"><span class="lbl">s</span>
+              <button class="iconbtn small ghost" data-up="${i}" title="Earlier"><ha-icon icon="mdi:chevron-up"></ha-icon></button>
+              <button class="iconbtn small ghost" data-dn="${i}" title="Later"><ha-icon icon="mdi:chevron-down"></ha-icon></button>
+              <button class="iconbtn small ghost" data-rm="${i}" title="Remove"><ha-icon icon="mdi:close"></ha-icon></button></div>`;
+              })
+              .join("")
+          : `<div class="hint">Add saved designs below.</div>`
+      }</div>
+      ${
+        items.length
+          ? `<div class="row"><select id="pl_add" style="flex:1;max-width:320px">${items.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join("")}</select>
+             <input type="number" id="pl_addsec" value="60" min="3" max="86400"><span class="lbl">s</span>
+             <button class="sec" id="pl_addbtn"><ha-icon icon="mdi:plus"></ha-icon>Add</button></div>`
+          : `<div class="hint">Save some designs first – any tab's Save button.</div>`
+      }
+      <div class="row"><label><input type="checkbox" id="pl_loop" ${pl.loop ? "checked" : ""}> Loop</label>
+        <label><input type="checkbox" id="pl_shuffle" ${pl.shuffle ? "checked" : ""}> Shuffle</label>
+        <span class="hint">One round: ${fmtSeconds(total)}</span></div>
+      ${
+        admin
+          ? `<div class="row"><button class="act" id="pl_save" ${pl.steps.length ? "" : "disabled"}><ha-icon icon="mdi:content-save-outline"></ha-icon>Save</button>
+        ${pl.id ? `<button class="sec" id="pl_del" style="color:var(--error-color,#c62828)"><ha-icon icon="mdi:delete-outline"></ha-icon>Delete</button>` : ""}</div>`
+          : ""
+      }`;
+    box.querySelectorAll("#pl_steps .li").forEach((li) => {
+      const s = pl.steps[Number(li.dataset.i)];
+      const it = items.find((x) => x.id === s.item);
+      thumb(li.querySelector("canvas"), it?.thumb);
+    });
+    const dirty = () => {
+      this.plDirty = true;
+      this._plEditor();
+      this.changed();
+    };
+    box.querySelector("#pl_name").addEventListener("change", (ev) => {
+      pl.name = ev.target.value;
+      dirty();
+    });
+    box.querySelectorAll("[data-sec]").forEach((inp) =>
+      inp.addEventListener("change", () => {
+        pl.steps[Number(inp.dataset.sec)].seconds = Math.max(3, Number(inp.value) || 60);
+        dirty();
+      }),
+    );
+    const move = (i, d) => {
+      const j = i + d;
+      if (j < 0 || j >= pl.steps.length) return;
+      [pl.steps[i], pl.steps[j]] = [pl.steps[j], pl.steps[i]];
+      dirty();
+    };
+    box.querySelectorAll("[data-up]").forEach((b) => b.addEventListener("click", () => move(Number(b.dataset.up), -1)));
+    box.querySelectorAll("[data-dn]").forEach((b) => b.addEventListener("click", () => move(Number(b.dataset.dn), 1)));
+    box.querySelectorAll("[data-rm]").forEach((b) =>
+      b.addEventListener("click", () => {
+        pl.steps.splice(Number(b.dataset.rm), 1);
+        dirty();
+      }),
+    );
+    box.querySelector("#pl_addbtn")?.addEventListener("click", () => {
+      pl.steps.push({ item: box.querySelector("#pl_add").value, seconds: Math.max(3, Number(box.querySelector("#pl_addsec").value) || 60) });
+      dirty();
+    });
+    box.querySelector("#pl_loop").addEventListener("change", (ev) => {
+      pl.loop = ev.target.checked;
+      dirty();
+    });
+    box.querySelector("#pl_shuffle").addEventListener("change", (ev) => {
+      pl.shuffle = ev.target.checked;
+      dirty();
+    });
+    box.querySelector("#pl_save")?.addEventListener("click", async () => {
+      try {
+        const r = await this.app.ws({ type: "curtain_studio/playlist/save", name: pl.name, steps: pl.steps, loop: pl.loop, shuffle: pl.shuffle, ...(pl.id ? { playlist_id: pl.id } : {}) });
+        pl.id = r.playlist_id;
+        this.plDirty = false;
+        this.app.toast(`Playlist “${pl.name}” saved`);
+        this.changed();
+      } catch {}
+    });
+    box.querySelector("#pl_del")?.addEventListener("click", async () => {
+      const r = await dialog(this.app.shadowRoot, { heading: `Delete playlist “${pl.name}”?`, body: "The designs in it are kept.", ok: "Delete", danger: true });
+      if (!r) return;
+      await this.app.ws({ type: "curtain_studio/playlist/delete", playlist_id: pl.id });
+      this.pl = null;
+      this.app.toast("Playlist deleted");
+    });
+  }
+  action() {
+    if (this.sub === "playlists") return this.pl?.id ? { type: "playlist", id: this.pl.id } : null;
+    return this.sel ? { type: "item", id: this.sel } : null;
+  }
+  describe() {
+    if (this.sub === "playlists") return this.pl ? `Playlist · ${this.pl.name}${this.plDirty ? " (saved version)" : ""}` : "";
+    return this._item(this.sel)?.name || "";
+  }
+  get emptyText() {
+    return this.sub === "playlists" ? "Save the playlist to play it" : "Pick a saved design";
+  }
+}
+
+// ==================================================================== Schedule
+function parseWhen(v) {
+  const m = /^\s*(sunrise|sunset)\s*(?:([+-])\s*(\d+))?\s*$/i.exec(v || "");
+  if (m) return { kind: m[1].toLowerCase(), offset: (m[2] === "-" ? -1 : 1) * Number(m[3] || 0), time: "" };
+  return { kind: "time", offset: 0, time: v || "18:00" };
+}
+function fmtWhen(w) {
+  if (w.kind === "time") return w.time;
+  return w.offset ? `${w.kind}${w.offset > 0 ? "+" : "-"}${Math.abs(w.offset)}` : w.kind;
+}
+function whenLabel(v) {
+  const w = parseWhen(v);
+  if (w.kind === "time") return w.time;
+  return `${title(w.kind)}${w.offset ? ` ${w.offset > 0 ? "+" : "−"}${Math.abs(w.offset)} min` : ""}`;
+}
+function daysLabel(days) {
+  const d = [...days].sort();
+  if (d.length === 7) return "Every day";
+  if (d.join() === "0,1,2,3,4") return "Weekdays";
+  if (d.join() === "5,6") return "Weekends";
+  return d.map((x) => DAYS[x]).join(", ");
+}
+
+class ScheduleTab extends Tab {
+  static id = "schedule";
+  static label = "Schedule";
+  static icon = "mdi:calendar-clock";
+  static dock = false;
+  constructor(app) {
+    super(app);
+    this.draft = null;
+    this.dirty = false;
+    this.editing = null; // index or "new"
+    this.timeline = debounce(() => this._timeline(), 250);
+    app.on((what) => {
+      if (!this._mounted) return;
+      if (what === "schedule" && !this.dirty) this._load();
+      else if (what === "schedule") this._status();
+      if (what === "library") this._rules();
+    });
+  }
+  html() {
+    return `<div class="schedbox" id="sc_head" style="margin-bottom:14px"></div>
+      <div id="sc_tl"></div>
+      <div class="row" style="justify-content:space-between;margin-top:16px"><h3 style="margin:0">Rules <span class="hint" style="font-weight:400">– the first matching rule wins</span></h3>
+        ${this.app.isAdmin ? `<button class="sec" id="sc_add"><ha-icon icon="mdi:plus"></ha-icon>Add rule</button>` : ""}</div>
+      <div class="list" id="sc_rules"></div>
+      <div id="sc_editor"></div>
+      <h3>Outside the rules</h3>
+      <div class="field"><label>Show</label><div id="sc_fb"></div></div>
+      <div class="dock hide" id="sc_savebar" style="margin:16px -16px -16px;position:sticky;bottom:0">
+        <div class="grow"><ha-icon icon="mdi:content-save-alert-outline"></ha-icon> Unsaved changes</div>
+        <button class="sec" id="sc_discard">Discard</button><button class="act" id="sc_save"><ha-icon icon="mdi:content-save-outline"></ha-icon>Save schedule</button>
+      </div>`;
+  }
+  mount() {
+    this.$("#sc_add")?.addEventListener("click", () => this._edit("new"));
+    this.$("#sc_discard").addEventListener("click", () => {
+      this.dirty = false;
+      this.editing = null;
+      this._load();
+    });
+    this.$("#sc_save").addEventListener("click", () => this._save());
+    this._load();
+  }
+  show() {
+    this.app.stopPreview();
+    this._timeline();
+  }
+  _load() {
+    const sc = this.app.schedule;
+    if (!sc) {
+      this.$("#sc_head").innerHTML = "Loading…";
+      return;
+    }
+    this.draft = clone(sc.config);
+    this.dirty = false;
+    this._status();
+    this._rules();
+    this._fallback();
+    this._timeline();
+    this._savebar();
+  }
+  _setDirty() {
+    this.dirty = true;
+    this._savebar();
+    this._rules();
+    this.timeline();
+  }
+  _savebar() {
+    this.$("#sc_savebar").classList.toggle("hide", !this.dirty);
+  }
+  _status() {
+    const sc = this.app.schedule;
+    const st = sc.status || {};
+    const on = sc.config.enabled;
+    const fmt = (iso) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "");
+    this.$("#sc_head").innerHTML = `<label class="switch"><input type="checkbox" id="sc_on" ${on ? "checked" : ""} ${this.app.isAdmin ? "" : "disabled"}><span></span></label>
+      <div class="grow"><b>${on ? "Schedule is on" : "Schedule is off"}</b><br><span class="muted">${
+        st.active ? `Now: ${esc(st.active)} until ${fmt(st.until)}` : "No rule right now"
+      }${st.next ? ` · next: ${esc(st.next)} ${fmt(st.next_at)}` : ""}</span></div>
+      ${on ? `<button class="sec" id="sc_resume" title="Apply the current rule again (after a manual show)"><ha-icon icon="mdi:play-pause"></ha-icon>Resume</button>` : ""}`;
+    this.$("#sc_on").addEventListener("change", (ev) => {
+      if (this.dirty) {
+        this.draft.enabled = ev.target.checked;
+        this._save();
+      } else this.app.setScheduleEnabled(ev.target.checked);
+    });
+    this.$("#sc_resume")?.addEventListener("click", () => this.app.ws({ type: "curtain_studio/schedule/resume" }).then(() => this.app.toast("Schedule resumed")));
+  }
+  async _rules() {
+    if (!this.draft) return;
+    const box = this.$("#sc_rules");
+    const rules = this.draft.rules;
+    const admin = this.app.isAdmin;
+    if (!rules.length) {
+      box.innerHTML = `<div class="empty"><ha-icon icon="mdi:calendar-plus"></ha-icon>No rules yet. A rule says <i>what</i> to show and <i>when</i> –
+        e.g. “Christmas tree, every day from sunset to 23:00”.</div>`;
+      return;
+    }
+    const labels = await Promise.all(rules.map((r) => actionLabel(this.app, r.action)));
+    box.innerHTML = rules
+      .map(
+        (r, i) => `<div class="li ${r.enabled ? "" : "off"} ${this.editing === i ? "on" : ""}" data-i="${i}">
+        <span class="swatch" style="background:${RULE_COLORS[i % RULE_COLORS.length]}"></span>
+        ${admin ? `<label class="switch" title="Rule on/off"><input type="checkbox" data-en="${i}" ${r.enabled ? "checked" : ""}><span></span></label>` : ""}
+        <div class="grow"><div class="t">${esc(r.name)}</div><div class="d">${esc(daysLabel(r.days))} · ${esc(whenLabel(r.start))} → ${esc(whenLabel(r.end))} · ${esc(labels[i])}${r.brightness ? ` · ${r.brightness}%` : ""}</div></div>
+        ${
+          admin
+            ? `<button class="iconbtn small ghost" data-up="${i}" title="Higher priority"><ha-icon icon="mdi:chevron-up"></ha-icon></button>
+        <button class="iconbtn small ghost" data-dn="${i}" title="Lower priority"><ha-icon icon="mdi:chevron-down"></ha-icon></button>
+        <button class="iconbtn small ghost" data-ed="${i}" title="Edit"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>
+        <button class="iconbtn small ghost" data-rm="${i}" title="Delete"><ha-icon icon="mdi:delete-outline"></ha-icon></button>`
+            : ""
+        }</div>`,
+      )
+      .join("");
+    const move = (i, d) => {
+      const j = i + d;
+      if (j < 0 || j >= rules.length) return;
+      [rules[i], rules[j]] = [rules[j], rules[i]];
+      this.editing = null;
+      this.$("#sc_editor").innerHTML = "";
+      this._setDirty();
+    };
+    box.querySelectorAll("[data-en]").forEach((c) =>
+      c.addEventListener("change", () => {
+        rules[Number(c.dataset.en)].enabled = c.checked;
+        this._setDirty();
+      }),
+    );
+    box.querySelectorAll("[data-up]").forEach((b) => b.addEventListener("click", () => move(Number(b.dataset.up), -1)));
+    box.querySelectorAll("[data-dn]").forEach((b) => b.addEventListener("click", () => move(Number(b.dataset.dn), 1)));
+    box.querySelectorAll("[data-ed]").forEach((b) => b.addEventListener("click", () => this._edit(Number(b.dataset.ed))));
+    box.querySelectorAll("[data-rm]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const i = Number(b.dataset.rm);
+        const r = await dialog(this.app.shadowRoot, { heading: `Delete rule “${rules[i].name}”?`, ok: "Delete", danger: true });
+        if (!r) return;
+        rules.splice(i, 1);
+        this.editing = null;
+        this.$("#sc_editor").innerHTML = "";
+        this._setDirty();
+      }),
+    );
+  }
+  async _fallback() {
+    const box = this.$("#sc_fb");
+    box.innerHTML = (await pickerHtml(this.app, "sc_fbsel", this.draft.fallback, { allowNone: true })) +
+      `<div class="hint" style="margin-top:4px">When no rule applies. “Keep whatever is showing” leaves the curtain alone.</div>`;
+    const sel = box.querySelector("select");
+    sel.disabled = !this.app.isAdmin;
+    sel.addEventListener("change", () => {
+      this.draft.fallback = actionFromKey(sel.value, this.draft.fallback);
+      this._setDirty();
+    });
+  }
+  async _edit(index) {
+    const isNew = index === "new";
+    const rule = isNew
+      ? { id: null, name: "", enabled: true, days: [0, 1, 2, 3, 4, 5, 6], start: "sunset", end: "23:00", action: { type: "clock", style: "big", hours_color: "white", minutes_color: "yellow" }, brightness: null }
+      : clone(this.draft.rules[index]);
+    this.editing = index;
+    this._rules();
+    const box = this.$("#sc_editor");
+    const timeEditor = (key) => {
+      const w = parseWhen(rule[key]);
+      return `<div class="row" style="margin:0" data-when="${key}">${segHtml(`sc_${key}k`, [["time", "Time"], ["sunrise", "Sunrise"], ["sunset", "Sunset"]], w.kind)}
+        <input type="time" data-t value="${esc(w.kind === "time" ? w.time : "18:00")}" class="${w.kind === "time" ? "" : "hide"}">
+        <span class="${w.kind === "time" ? "hide" : ""}" data-o><input type="number" value="${w.offset}" step="5" min="-720" max="720" style="width:80px"> <span class="lbl">min (− before, + after)</span></span></div>`;
+    };
+    box.innerHTML = `<div class="paramsbox"><h3>${isNew ? "New rule" : "Edit rule"}</h3>
+      <div class="field"><label>Name</label><input type="text" id="se_name" value="${esc(rule.name)}" placeholder="e.g. Evening tree" maxlength="80"></div>
+      <div class="field"><label>Days</label><div><div class="chips" id="se_days">${DAYS.map((d, i) => `<button class="fchip ${rule.days.includes(i) ? "on" : ""}" data-d="${i}">${d}</button>`).join("")}</div>
+        <div class="row" style="margin:6px 0 0"><button class="link" data-p="all">Every day</button>·<button class="link" data-p="wd">Weekdays</button>·<button class="link" data-p="we">Weekends</button></div></div></div>
+      <div class="field"><label>From</label>${timeEditor("start")}</div>
+      <div class="field"><label>Until</label>${timeEditor("end")}</div>
+      <div class="field"><label>Show</label><div>${await pickerHtml(this.app, "se_action", rule.action)}
+        <div class="hint" style="margin-top:4px">Your own designs appear here once saved to the library.</div></div></div>
+      <div class="field"><label>Brightness</label><div class="row" style="margin:0"><label><input type="checkbox" id="se_bon" ${rule.brightness ? "checked" : ""}> Set to</label>
+        ${rangeHtml("se_br", { min: 1, max: 100, value: rule.brightness || 60, unit: "%" })}</div></div>
+      <div class="hint" id="se_err" style="color:var(--error-color,#c62828)"></div>
+      <div class="row"><button class="act" id="se_ok">${isNew ? "Add rule" : "Apply"}</button><button class="sec" id="se_cancel">Cancel</button>
+        <span class="hint">Then press <b>Save schedule</b>.</span></div></div>`;
+    box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const days = new Set(rule.days);
+    const paintDays = () => box.querySelectorAll("[data-d]").forEach((b) => b.classList.toggle("on", days.has(Number(b.dataset.d))));
+    box.querySelectorAll("[data-d]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const d = Number(b.dataset.d);
+        days.has(d) ? days.delete(d) : days.add(d);
+        paintDays();
+      }),
+    );
+    box.querySelectorAll("[data-p]").forEach((b) =>
+      b.addEventListener("click", () => {
+        days.clear();
+        ({ all: [0, 1, 2, 3, 4, 5, 6], wd: [0, 1, 2, 3, 4], we: [5, 6] })[b.dataset.p].forEach((d) => days.add(d));
+        paintDays();
+      }),
+    );
+    const kinds = { start: parseWhen(rule.start).kind, end: parseWhen(rule.end).kind };
+    wireControls(box, (name, v) => {
+      const key = name === "sc_startk" ? "start" : name === "sc_endk" ? "end" : null;
+      if (!key) return;
+      kinds[key] = v;
+      const row = box.querySelector(`[data-when="${key}"]`);
+      row.querySelector("[data-t]").classList.toggle("hide", v !== "time");
+      row.querySelector("[data-o]").classList.toggle("hide", v === "time");
+    });
+    wireRange(box, "se_br", () => (box.querySelector("#se_bon").checked = true), "%");
+    const read = (key) => {
+      const row = box.querySelector(`[data-when="${key}"]`);
+      return fmtWhen({ kind: kinds[key], time: row.querySelector("[data-t]").value, offset: Number(row.querySelector("[data-o] input").value) || 0 });
+    };
+    box.querySelector("#se_cancel").addEventListener("click", () => {
+      this.editing = null;
+      box.innerHTML = "";
+      this._rules();
+    });
+    box.querySelector("#se_ok").addEventListener("click", async () => {
+      const out = {
+        ...rule,
+        name: box.querySelector("#se_name").value.trim(),
+        days: [...days].sort(),
+        start: read("start"),
+        end: read("end"),
+        action: actionFromKey(box.querySelector("#se_action").value, rule.action),
+        brightness: box.querySelector("#se_bon").checked ? Number(box.querySelector("#se_br").value) : null,
+      };
+      const err = !out.days.length ? "Pick at least one day." : !out.start || !out.end ? "Set both times." : out.start === out.end ? "Start and end are the same." : "";
+      if (err) {
+        box.querySelector("#se_err").textContent = err;
+        return;
+      }
+      if (!out.name) out.name = await actionLabel(this.app, out.action);
+      if (isNew) this.draft.rules.push(out);
+      else this.draft.rules[index] = out;
+      this.editing = null;
+      box.innerHTML = "";
+      this._setDirty();
+    });
+  }
+  async _timeline() {
+    const el = this.$("#sc_tl");
+    if (!this.draft || !el) return;
+    let res;
+    try {
+      res = await this.app.ws({ type: "curtain_studio/schedule/preview", rules: this.draft.rules.map((r) => ({ days: r.days, start: r.start, end: r.end })) }, { quiet: true });
+    } catch {
+      return;
+    }
+    const rows = DAYS.map(() => []);
+    // Later rules first, so earlier (stronger) rules paint over them.
+    for (let i = res.rules.length - 1; i >= 0; i--) {
+      const rule = this.draft.rules[i];
+      for (const [s, e] of res.rules[i].windows || []) {
+        for (let d = 0; d < 7; d++) {
+          const a = Math.max(s, d * 24);
+          const b = Math.min(e, (d + 1) * 24);
+          if (b > a) rows[d].push({ i, a: a - d * 24, b: b - d * 24, off: !rule.enabled });
+        }
+      }
+    }
+    const today = Math.floor(res.now_hours / 24);
+    const nowH = res.now_hours - today * 24;
+    const hhmm = (h) => `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
+    el.innerHTML = `<div style="display:grid;grid-template-columns:38px 1fr;gap:3px 8px;font-size:11px;align-items:center">
+      <span></span><div style="position:relative;height:14px;color:var(--secondary-text-color)">${[0, 6, 12, 18, 24]
+        .map((h) => `<span style="position:absolute;left:${(h / 24) * 100}%;transform:translateX(${h === 24 ? "-100%" : h ? "-50%" : "0"})">${String(h).padStart(2, "0")}</span>`)
+        .join("")}</div>
+      ${rows
+        .map(
+          (bars, d) => `<span style="${d === today ? "font-weight:600;color:var(--primary-color)" : "color:var(--secondary-text-color)"}">${DAYS[d]}</span>
+        <div style="position:relative;height:22px;border-radius:5px;background:var(--secondary-background-color);overflow:hidden">
+          ${[6, 12, 18].map((h) => `<span style="position:absolute;left:${(h / 24) * 100}%;top:0;bottom:0;width:1px;background:var(--divider-color)"></span>`).join("")}
+          ${bars
+            .map(
+              (b) => `<span data-rule="${b.i}" title="${esc(this.draft.rules[b.i].name)}: ${hhmm(b.a)}–${hhmm(b.b)}" style="position:absolute;top:2px;bottom:2px;left:${(b.a / 24) * 100}%;width:${((b.b - b.a) / 24) * 100}%;
+              background:${RULE_COLORS[b.i % RULE_COLORS.length]};opacity:${b.off ? 0.25 : 0.9};border-radius:4px;cursor:pointer"></span>`,
+            )
+            .join("")}
+          ${d === today ? `<span style="position:absolute;left:${(nowH / 24) * 100}%;top:0;bottom:0;width:2px;background:var(--primary-text-color)" title="now"></span>` : ""}
+        </div>`,
+        )
+        .join("")}</div>`;
+    if (this.app.isAdmin) el.querySelectorAll("[data-rule]").forEach((b) => b.addEventListener("click", () => this._edit(Number(b.dataset.rule))));
+  }
+  async _save() {
+    try {
+      await this.app.ws({ type: "curtain_studio/schedule/save", config: this.draft });
+      this.dirty = false;
+      this._savebar();
+      this.app.toast("Schedule saved");
+    } catch {}
+  }
+}
+
+// ==================================================================== Settings
+class SettingsTab extends Tab {
+  static id = "settings";
+  static label = "Settings";
+  static icon = "mdi:cog-outline";
+  static dock = false;
+  constructor(app) {
+    super(app);
+    this.results = [];
+    app.on((what) => what === "snapshot" && this._mounted && ui.setSeg(this.pane, "st_prof", app.snapshot.profile));
+  }
+  html() {
+    const profiles = this.app.info.profiles;
+    return `<h3>Speed</h3>
+      <div class="field"><label>Speed profile</label>${segHtml("st_prof", profiles.map((p) => [p, title(p)]), this.app.snapshot?.profile)}</div>
+      <p class="hint">How long the engine waits between Bluetooth packets. <b>Safe</b> uses the official app's timing (~3 s per picture); faster profiles are tested with the speed test below.</p>
+      <div class="field"><label>Preview pace</label><label><input type="checkbox" id="st_real" ${this.app.prefs.realSpeed ? "checked" : ""}> Play previews at the curtain's real speed</label></div>
+      <h3>Speed test</h3>
+      <p class="hint">Sends numbered pictures 1…N. Watch the curtain: every number must appear cleanly. Skipped or garbled numbers mean the profile is too fast.</p>
+      <div class="row">${segHtml("st_tprof", profiles.map((p) => [p, title(p)]), "fast")}
+        <span class="lbl">Pictures</span><input type="number" id="st_frames" min="2" max="30" value="8">
+        <label><input type="checkbox" id="st_delta"> only changed pixels</label>
+        <button class="act" id="st_run"><ha-icon icon="mdi:speedometer"></ha-icon>Run test</button></div>
+      <table id="st_res" style="width:100%;border-collapse:collapse;font-size:13px"></table>
+      <h3>Automations</h3>
+      <p class="hint">Everything here is also available as actions for automations and scripts, for example:</p>
+      <pre style="background:var(--secondary-background-color);padding:12px;border-radius:var(--fe-ctl-r);font-size:12px;overflow:auto">action: curtain_studio.play
+data:
+  item: "Evening tree"      # or playlist: "Christmas loop"
+  duration: 3600            # seconds, optional
+
+action: curtain_studio.show_effect
+data:
+  effect: fire
+  params: { height: 2 }
+
+action: curtain_studio.scene
+data: { scene: 18, speed: 60 }</pre>
+      <p class="hint">Also: <code>show_text</code>, <code>show_clock</code>, <code>show_live</code>, <code>show_picture</code>, <code>music</code>, <code>stop</code>, <code>resume_schedule</code> and the <code>switch.curtain_studio_schedule</code> entity.</p>
+      <h3>About</h3>
+      <p class="hint">Curtain Studio ${esc(this.app.info.version)} · ${this.app.info.curtains.length} curtain${this.app.info.curtains.length > 1 ? "s" : ""}</p>`;
+  }
+  mount() {
+    this._tprof = "fast";
+    wireControls(this.pane, (name, v) => {
+      if (name === "st_prof") this.app.call("settings", { profile: v }).then(() => this.app.toast(`Speed profile: ${v}`));
+      if (name === "st_tprof") this._tprof = v;
+    });
+    this.$("#st_real").addEventListener("change", (ev) => this.app.savePrefs({ realSpeed: ev.target.checked }));
+    this.$("#st_run").addEventListener("click", () => this._test());
+    this._table();
+  }
+  show() {
+    this.app.stopPreview();
+  }
+  _table() {
+    this.$("#st_res").innerHTML = this.results.length
+      ? `<tr><th align=left>Profile</th><th align=left>Delta</th><th align=left>Avg s</th><th align=left>Min–max</th><th align=left>fps</th></tr>` +
+        this.results.map((x) => `<tr><td>${esc(x.profile)}</td><td>${x.delta ? "yes" : "no"}</td><td>${x.avg_s}</td><td>${x.min_s}–${x.max_s}</td><td>${x.fps}</td></tr>`).join("")
+      : "";
+  }
+  async _test() {
+    const b = this.$("#st_run");
+    b.disabled = true;
+    b.lastChild.textContent = "Testing – watch the curtain…";
+    try {
+      const res = await this.app.call("speed_test", { profile: this._tprof, frames: Number(this.$("#st_frames").value) || 8, delta: this.$("#st_delta").checked }, true);
+      this.results.unshift(res.response);
+      this._table();
+    } catch {
+    } finally {
+      b.disabled = false;
+      b.lastChild.textContent = "Run test";
+    }
+  }
+}
+
+export const MANAGE_TABS = [LibraryTab, ScheduleTab, SettingsTab];
