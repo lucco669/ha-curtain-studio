@@ -393,6 +393,12 @@ h3:first-child { margin-top:0; }
 .paramsbox .pfields { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:4px 22px; margin-top:6px; }
 .paramsbox .iconbtn { background:none; border:none; color:inherit; cursor:pointer; padding:4px; display:flex; opacity:.7; }
 .paramsbox .iconbtn:hover { opacity:1; }
+.paramsbox .field { grid-template-columns: 110px 1fr; }
+.paramsbox .seg { border:none; border-radius:0; overflow:visible; gap:6px; }
+.paramsbox .seg button { border:1px solid var(--divider-color); border-radius:var(--fe-ctl-r); padding:0 12px; }
+.paramsbox .seg button + button { border-left:1px solid var(--divider-color); }
+.paramsbox .seg button.on { border-color: var(--primary-color); }
+@media (max-width: 600px) { .paramsbox .field { grid-template-columns: 1fr; } }
 .empty { text-align:center; padding:36px 12px; color: var(--secondary-text-color); }
 .empty ha-icon { --mdc-icon-size:40px; opacity:.5; display:block; margin:0 auto 8px; }
 .drop { border:2px dashed var(--divider-color); border-radius:var(--fe-box-r); padding:26px; text-align:center; cursor:pointer; color: var(--secondary-text-color); transition: border-color .15s, background .15s; }
