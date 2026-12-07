@@ -26,7 +26,7 @@ Other shops sell the same curtain under other names; if the Hello Fairy app show
 - **A light entity.** On/off, colour, brightness, and every effect and built-in scene in its effect list. It works in dashboards, voice assistants and scenes.
 - **Automatic discovery.** Home Assistant finds the curtain over Bluetooth and offers to set it up.
 - **A sidebar page, "Curtain Studio".** A live preview of the curtain, with tabs for everything below. It works on a phone too.
-- **46 effects,** each with its own settings. The preview animates in the browser before anything is sent. [All of them are shown below.](#effects)
+- **46 effects,** each with its own settings: click an effect and its settings open right under it. The preview animates in the browser before anything is sent. [All of them are shown below.](#effects)
 - **69 gallery pictures and small animations.** Christmas, hearts, weather, food, animals, icons, flags.
 - **Text.** Static pages, scrolling text, or a short word the curtain scrolls by itself. Two fonts, Polish letters included.
 - **Clocks.** Big, small, analog, binary, date, time + date, a countdown, and time with the weather. Seconds can run around the border.
