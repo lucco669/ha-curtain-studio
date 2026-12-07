@@ -37,6 +37,8 @@ from .library import Library
 from .player import CurtainEngine
 from .render import image_to_frames, render_clock, render_marquee, render_static, validate_frame
 from .scheduler import Scheduler
+from .home import HOME_SCHEMA, action_from_service as home_action_from_service
+from .render import CLOCK_STYLES, SECONDS_MODES
 from .sources import validate_action
 from .transport import NATIVE_SCENES
 
@@ -211,7 +213,15 @@ CLOCK_SCHEMA = vol.Schema(
         vol.Optional("hours_color", default="white"): COLOR,
         vol.Optional("minutes_color", default="yellow"): COLOR,
         vol.Optional("background", default="off"): COLOR,
-        vol.Optional("style", default="big"): vol.In(["big", "small"]),
+        vol.Optional("style", default="big"): vol.In(CLOCK_STYLES),
+        vol.Optional("accent_color", default="cyan"): COLOR,
+        vol.Optional("seconds", default="off"): vol.In(SECONDS_MODES),
+        vol.Optional("lang", default="auto"): vol.In(["auto", "en", "pl"]),
+        vol.Optional("target"): cv.string,
+        vol.Optional("label"): cv.string,
+        vol.Optional("weather_entity"): cv.entity_id,
+        vol.Optional("temperature_entity"): cv.entity_id,
+        vol.Optional("duration"): vol.All(vol.Coerce(float), vol.Range(1, 7 * 86400)),
     }
 )
 LIVE_SCHEMA = vol.Schema(
@@ -337,13 +347,12 @@ async def _register_services(hass: HomeAssistant) -> None:
         )
 
     async def show_clock(call: ServiceCall) -> None:
-        engine = resolve_engine(hass, call.data.get("curtain"))
-        await engine.show_clock(
-            hours_color=_color(call.data["hours_color"], 255),
-            minutes_color=_color(call.data["minutes_color"], 30),
-            bg=_bg(call.data["background"]),
-            style=call.data["style"],
-        )
+        keep = ("style", "hours_color", "minutes_color", "background", "accent_color", "seconds", "lang",
+                "target", "label", "weather_entity", "temperature_entity")
+        await _play(call, {"type": "clock", **{k: call.data[k] for k in keep if k in call.data}})
+
+    async def show_home(call: ServiceCall) -> None:
+        await _play(call, home_action_from_service(call.data))
 
     async def show_live(call: ServiceCall) -> None:
         engine = resolve_engine(hass, call.data.get("curtain"))
@@ -425,6 +434,7 @@ async def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "show_pixels", show_pixels, schema=PIXELS_SCHEMA)
     hass.services.async_register(DOMAIN, "show_clock", show_clock, schema=CLOCK_SCHEMA)
     hass.services.async_register(DOMAIN, "show_live", show_live, schema=LIVE_SCHEMA)
+    hass.services.async_register(DOMAIN, "show_home", show_home, schema=HOME_SCHEMA)
     hass.services.async_register(DOMAIN, "stop", stop, schema=vol.Schema({CURTAIN: cv.string}))
     hass.services.async_register(DOMAIN, "settings", settings, schema=SETTINGS_SCHEMA)
     hass.services.async_register(

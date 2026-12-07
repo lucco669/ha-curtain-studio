@@ -235,12 +235,12 @@ export const movementSelect = (id, movements, value = "still") =>
 
 export const TYPE_LABELS = {
   picture: "Picture", animation: "Animation", text: "Text", clock: "Clock", live: "Live text", effect: "Effect",
-  gallery: "Gallery", scene: "Scene", music: "Music", item: "Library item", playlist: "Playlist", off: "Off",
+  gallery: "Gallery", scene: "Scene", music: "Music", item: "Library item", playlist: "Playlist", off: "Off", home: "Home screen",
 };
 export const TYPE_ICONS = {
   picture: "mdi:image", animation: "mdi:filmstrip", text: "mdi:format-text", clock: "mdi:clock-digital", live: "mdi:code-braces",
   effect: "mdi:creation", gallery: "mdi:image-multiple", scene: "mdi:palette", music: "mdi:music", item: "mdi:bookshelf",
-  playlist: "mdi:playlist-play", off: "mdi:power",
+  playlist: "mdi:playlist-play", off: "mdi:power", home: "mdi:home-analytics",
 };
 
 export const DURATIONS = [
@@ -293,7 +293,7 @@ details.stats summary::-webkit-details-marker { display:none; }
 .stat { background: var(--secondary-background-color); border-radius:var(--fe-ctl-r); padding:6px 8px; font-size:11px; color: var(--secondary-text-color); }
 .stat b { display:block; font-size:15px; color: var(--primary-text-color); font-weight:500; }
 .errbar { background: rgba(198,40,40,.12); color: var(--error-color, #c62828); border-radius:var(--fe-ctl-r); padding:8px 10px; font-size:13px; display:flex; gap:8px; align-items:flex-start; }
-.work { display:flex; flex-direction:column; min-height:520px; }
+.work { display:flex; flex-direction:column; min-height:520px; min-width:0; }
 .tabbar { display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--divider-color); padding:8px 10px; }
 .tabbar .tabs { display:flex; align-items:center; gap:4px; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
 .tabbar .tabs::-webkit-scrollbar { display:none; }

@@ -36,9 +36,10 @@ PALETTES: dict[str, list[int]] = {
     "ice": [WHITE, CYAN, SKY, BLUE],
     "fire": [RED, ORANGE, AMBER, YELLOW],
     "polska": [WHITE, RED],
+    "love": [RED, PINK, MAGENTA, 172],
 }
 # Colour params accept a palette name, "multi" (= rainbow palette) or any single colour.
-PALETTE_CHOICES = ["rainbow", "christmas", "warm", "cool", "aurora", "party", "ice", "fire", "polska"]
+PALETTE_CHOICES = ["rainbow", "christmas", "warm", "cool", "aurora", "party", "ice", "fire", "polska", "love"]
 COLOR_CHOICES = ["white", *[c for c in NAMED if c not in ("off", "black", "none", "white")]]
 
 
@@ -1203,6 +1204,757 @@ class Aquarium(Effect):
             put(frame, eye, f[1] + 1, WHITE)
             if (f[2] > 0 and f[0] > WIDTH + 1) or (f[2] < 0 and f[0] < -7):
                 self.fish[i] = self._new_fish()
+        return frame
+
+
+# ================================================================ games & cosy pack
+def _sprite(frame: Frame, rows: list[str], x0: float, y0: float, colors: dict[str, int]) -> None:
+    """Draw a small picture: one character per pixel, '.' is transparent."""
+    for dy, row in enumerate(rows):
+        for dx, ch in enumerate(row):
+            if ch != ".":
+                put(frame, x0 + dx, y0 + dy, colors.get(ch, WHITE))
+
+
+CHOMPER = {
+    "open": [".###.", "###..", "##...", "###..", ".###."],
+    "half": [".###.", "####.", "###..", "####.", ".###."],
+    "shut": [".###.", "#####", "#####", "#####", ".###."],
+}
+BUG = [".#.#.", "..#..", ".W#W.", "#####", "#.#.#"]
+
+
+@register
+class Chase(Effect):
+    id = "chase"
+    name = "Chomper chase"
+    icon = "mdi:emoticon-excited-outline"
+    description = "A hungry chomper eats its way through three rows of dots, with little bugs on its tail."
+    params = [
+        Param("color", "Chomper", "color", "yellow"),
+        Param("chasers", "Bugs", "int", 2, 0, 3),
+        Param("dots", "Dots", "color", "white"),
+    ]
+    LANES = (3, 10, 16)
+    BUG_COLORS = (RED, CYAN, PINK)
+
+    def setup(self) -> None:
+        self.color = one_color(self.p["color"], YELLOW)
+        self.dot = one_color(self.p["dots"], WHITE)
+        self.lap = WIDTH + 6
+        self.s = 0
+        self._refill()
+
+    def _refill(self) -> None:
+        self.dots = {(x, y) for y in self.LANES for x in range(1, WIDTH, 3)}
+
+    def _pos(self, s: int) -> tuple[int, int, int]:
+        lane = (s // self.lap) % len(self.LANES)
+        u = s % self.lap
+        right = lane % 2 == 0
+        return (u - 5 if right else WIDTH - u), self.LANES[lane] - 2, 1 if right else -1
+
+    def render(self) -> Frame:
+        if self.s % (self.lap * len(self.LANES)) == 0:
+            self._refill()
+        x, y, d = self._pos(self.s)
+        for dx in range(5):
+            self.dots.discard((x + dx, y + 2))
+        frame = blank()
+        for dx, dy in self.dots:
+            frame[dy * WIDTH + dx] = self.dot
+        for k in range(self.p["chasers"]):
+            s = self.s - 8 * (k + 1)
+            if s >= 0:
+                bx, by, _ = self._pos(s)
+                _sprite(frame, BUG, bx, by, {"#": self.BUG_COLORS[k], "W": WHITE})
+        mouth = ("open", "half", "shut", "half")[self.t % 4]
+        rows = CHOMPER[mouth] if d > 0 else [r[::-1] for r in CHOMPER[mouth]]
+        _sprite(frame, rows, x, y, {"#": self.color})
+        self.s += 1
+        return frame
+
+
+TETROMINOES = {
+    "I": ([(0, 0), (1, 0), (2, 0), (3, 0)], CYAN),
+    "O": ([(0, 0), (1, 0), (0, 1), (1, 1)], YELLOW),
+    "T": ([(0, 0), (1, 0), (2, 0), (1, 1)], PURPLE),
+    "S": ([(1, 0), (2, 0), (0, 1), (1, 1)], GREEN),
+    "Z": ([(0, 0), (1, 0), (1, 1), (2, 1)], RED),
+    "J": ([(0, 0), (0, 1), (1, 1), (2, 1)], BLUE),
+    "L": ([(2, 0), (0, 1), (1, 1), (2, 1)], ORANGE),
+}
+
+
+def _rotations(cells: list[tuple[int, int]]) -> list[list[tuple[int, int]]]:
+    out: list[list[tuple[int, int]]] = []
+    cur = cells
+    for _ in range(4):
+        mx, my = min(c[0] for c in cur), min(c[1] for c in cur)
+        norm = sorted((x - mx, y - my) for x, y in cur)
+        if norm not in out:
+            out.append(norm)
+        cur = [(y, -x) for x, y in cur]
+    return out
+
+
+@register
+class Blocks(Effect):
+    id = "blocks"
+    name = "Falling blocks"
+    icon = "mdi:view-grid-plus"
+    description = "Blocks fall, slide into place and full rows flash away – the curtain plays by itself."
+    params = [
+        Param("colors", "Colours", "choice", "classic", options=["classic", "rainbow", "ice", "fire"]),
+        Param("cell", "Block size", "int", 2, 1, 2),
+    ]
+
+    def setup(self) -> None:
+        self.cell = self.p["cell"]
+        self.cols, self.rows = WIDTH // self.cell, HEIGHT // self.cell
+        self.board: list[list[int | None]] = [[None] * self.cols for _ in range(self.rows)]
+        scheme = self.p["colors"]
+        pals = {"rainbow": PALETTES["rainbow"], "ice": [WHITE, CYAN, SKY, BLUE], "fire": [RED, ORANGE, AMBER, YELLOW]}
+        self.piece_colors = {
+            k: (c if scheme == "classic" else pals[scheme][i % len(pals[scheme])]) for i, (k, (_, c)) in enumerate(TETROMINOES.items())
+        }
+        self.flash: list[int] = []
+        self.flash_t = 0
+        self._spawn()
+
+    def _fits(self, cells: list[tuple[int, int]], px: int, py: int) -> bool:
+        for x, y in cells:
+            cx, cy = px + x, py + y
+            if not 0 <= cx < self.cols or cy >= self.rows:
+                return False
+            if cy >= 0 and self.board[cy][cx] is not None:
+                return False
+        return True
+
+    def _score(self, cells: list[tuple[int, int]], px: int, py: int) -> float:
+        b = [row[:] for row in self.board]
+        for x, y in cells:
+            if py + y < 0:
+                return -1e9
+            b[py + y][px + x] = 1
+        lines = sum(all(c is not None for c in row) for row in b)
+        b = [[None] * self.cols for _ in range(lines)] + [row for row in b if not all(c is not None for c in row)]
+        heights, holes = [], 0
+        for x in range(self.cols):
+            h, seen = 0, False
+            for y in range(self.rows):
+                if b[y][x] is not None:
+                    if not seen:
+                        h, seen = self.rows - y, True
+                elif seen:
+                    holes += 1
+            heights.append(h)
+        bump = sum(abs(heights[i] - heights[i + 1]) for i in range(self.cols - 1))
+        return lines * 0.76 - sum(heights) * 0.51 - holes * 3.6 - bump * 0.18 + self.rng.random() * 0.05
+
+    def _spawn(self) -> None:
+        kind = self.rng.choice(list(TETROMINOES))
+        best = None
+        for rot in _rotations(TETROMINOES[kind][0]):
+            w = max(c[0] for c in rot) + 1
+            for px in range(self.cols - w + 1):
+                py = -2
+                if not self._fits(rot, px, py):
+                    continue
+                while self._fits(rot, px, py + 1):
+                    py += 1
+                score = self._score(rot, px, py)
+                if best is None or score > best[0]:
+                    best = (score, rot, px)
+        self.color = self.piece_colors[kind]
+        if best is None or best[0] < -1e8:
+            # The stack reached the top: clear it and start over.
+            self.board = [[None] * self.cols for _ in range(self.rows)]
+            best = (0, _rotations(TETROMINOES[kind][0])[0], self.cols // 2 - 1)
+        _, self.cells, self.target = best
+        w = max(c[0] for c in self.cells) + 1
+        self.px = max(0, min(self.cols - w, self.cols // 2 - w // 2))
+        self.py = -max(c[1] for c in self.cells) - 1
+
+    def render(self) -> Frame:
+        if self.flash:
+            self.flash_t += 1
+            if self.flash_t > 2:
+                keep = [row for y, row in enumerate(self.board) if y not in self.flash]
+                self.board = [[None] * self.cols for _ in range(len(self.flash))] + keep
+                self.flash = []
+                self._spawn()
+        else:
+            if self.px != self.target:
+                step = 1 if self.target > self.px else -1
+                if self._fits(self.cells, self.px + step, self.py):
+                    self.px += step
+            if self._fits(self.cells, self.px, self.py + 1):
+                self.py += 1
+            else:
+                for x, y in self.cells:
+                    if self.py + y >= 0:
+                        self.board[self.py + y][self.px + x] = self.color
+                full = [y for y, row in enumerate(self.board) if all(c is not None for c in row)]
+                if full:
+                    self.flash, self.flash_t = full, 0
+                else:
+                    self._spawn()
+        frame = blank()
+        c = self.cell
+
+        def cell(cx: int, cy: int, col: int) -> None:
+            for dy in range(c):
+                for dx in range(c):
+                    put(frame, cx * c + dx, cy * c + dy, col)
+
+        for y, row in enumerate(self.board):
+            for x, col in enumerate(row):
+                if col is not None:
+                    cell(x, y, WHITE if y in self.flash and self.flash_t % 2 == 0 else col)
+        if not self.flash:
+            for x, y in self.cells:
+                if self.py + y >= 0:
+                    cell(self.px + x, self.py + y, self.color)
+        return frame
+
+
+@register
+class Snake(Effect):
+    id = "snake"
+    name = "Snake"
+    icon = "mdi:snake"
+    description = "A snake hunts apples and grows longer – it steers itself and starts over when stuck."
+    params = [
+        Param("colors", "Snake", "palette", "green"),
+        Param("apple", "Apple", "color", "red"),
+        Param("cell", "Cell size", "int", 2, 1, 2),
+    ]
+
+    def setup(self) -> None:
+        self.cols, self.rows = WIDTH // self.p["cell"], HEIGHT // self.p["cell"]
+        self.colors = palette(self.p["colors"])
+        self.apple_c = one_color(self.p["apple"], RED)
+        self._reset()
+
+    def _reset(self) -> None:
+        cy = self.rows // 2
+        self.body = [(2, cy), (1, cy), (0, cy)]
+        self.dead = 0
+        self._apple()
+
+    def _apple(self) -> None:
+        free = [(x, y) for y in range(self.rows) for x in range(self.cols) if (x, y) not in self.body]
+        self.apple = self.rng.choice(free) if free else None
+
+    def _near(self, c: tuple[int, int]) -> list[tuple[int, int]]:
+        x, y = c
+        return [
+            (x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= x + dx < self.cols and 0 <= y + dy < self.rows
+        ]
+
+    def _area(self, start: tuple[int, int], blocked: set) -> int:
+        seen, todo = {start}, [start]
+        while todo:
+            for n in self._near(todo.pop()):
+                if n not in seen and n not in blocked:
+                    seen.add(n)
+                    todo.append(n)
+        return len(seen)
+
+    def _first_step(self, goal: tuple[int, int], blocked: set) -> tuple[int, int] | None:
+        head = self.body[0]
+        prev: dict = {head: None}
+        todo = [head]
+        while todo:
+            nxt = []
+            for c in todo:
+                for n in self._near(c):
+                    if n in prev or n in blocked:
+                        continue
+                    prev[n] = c
+                    if n == goal:
+                        while prev[n] != head:
+                            n = prev[n]
+                        return n
+                    nxt.append(n)
+            todo = nxt
+        return None
+
+    def _step(self) -> bool:
+        blocked = set(self.body[:-1])
+        move = self._first_step(self.apple, blocked) if self.apple else None
+        # Only take the short way if there is still room to move afterwards.
+        if move is not None and self._area(move, blocked) < len(self.body) + 2:
+            move = None
+        if move is None:
+            options = [n for n in self._near(self.body[0]) if n not in blocked]
+            if not options:
+                return False
+            move = max(options, key=lambda n: self._area(n, blocked | {self.body[0]}))
+        self.body.insert(0, move)
+        if move == self.apple:
+            self._apple()
+        else:
+            self.body.pop()
+        return True
+
+    def render(self) -> Frame:
+        if self.dead:
+            self.dead += 1
+            if self.dead > 4:
+                self._reset()
+        elif not self._step() or self.apple is None:
+            self.dead = 1
+        frame = blank()
+        c = self.p["cell"]
+
+        def cell(cx: int, cy: int, col: int) -> None:
+            for dy in range(c):
+                for dx in range(c):
+                    put(frame, cx * c + dx, cy * c + dy, col)
+
+        if self.apple:
+            cell(*self.apple, self.apple_c)
+        for i, (x, y) in enumerate(self.body):
+            if self.dead:
+                col = RED if self.dead % 2 else WHITE
+            elif i == 0:
+                col = WHITE
+            else:
+                col = self.colors[(i // 2) % len(self.colors)]
+            cell(x, y, col)
+        return frame
+
+
+SMALL_HEART = ["#.#", "###", ".#."]
+MID_HEART = [".#.#.", "#####", ".###.", "..#.."]
+
+
+@register
+class HeartRain(Effect):
+    id = "heart_rain"
+    name = "Raining hearts"
+    icon = "mdi:heart-flash"
+    description = "Hearts big and small drift down the curtain."
+    params = [Param("colors", "Colours", "palette", "love"), Param("count", "Hearts", "int", 5, 2, 9)]
+
+    def setup(self) -> None:
+        self.colors = palette(self.p["colors"])
+        self.hearts: list[list] = []
+
+    def render(self) -> Frame:
+        if len(self.hearts) < self.p["count"] and self.rng.random() < 0.5:
+            big = self.rng.random() < 0.4
+            shape = MID_HEART if big else SMALL_HEART
+            speed = 1.0 if big else self.rng.choice((0.5, 1.0))
+            self.hearts.append([self.rng.randint(0, WIDTH - len(shape[0])), -len(shape), speed, self.rng.choice(self.colors), shape])
+        frame = blank()
+        alive = []
+        for h in sorted(self.hearts, key=lambda h: len(h[4])):
+            _sprite(frame, h[4], h[0], int(h[1]), {"#": h[3]})
+            h[1] += h[2]
+            if h[1] < HEIGHT:
+                alive.append(h)
+        self.hearts = alive
+        return frame
+
+
+# Sky rows 0..15 (top to bottom) from night to full day.
+SKY_KEYS = [
+    [OFF] * 16,
+    [OFF] * 8 + [INDIGO, INDIGO, PURPLE, PURPLE, MAGENTA, MAGENTA, RED, RED],
+    [OFF] * 3 + [INDIGO, INDIGO, PURPLE, PURPLE, MAGENTA, MAGENTA, PINK, RED, RED, ORANGE, ORANGE, AMBER, AMBER],
+    [BLUE] * 3 + [SKY] * 4 + [CYAN] * 3 + [YELLOW, YELLOW, AMBER, AMBER, ORANGE, ORANGE],
+    [BLUE] * 7 + [SKY] * 9,
+]
+CRESCENT = [".##.", "##..", "#...", "##..", ".##."]
+
+
+@register
+class Sunrise(Effect):
+    id = "sunrise"
+    name = "Sunrise"
+    icon = "mdi:weather-sunset-up"
+    description = "Night fades into dawn and the sun climbs over the hills – or sets again."
+    params = [
+        Param("mode", "Show", "choice", "sunrise", options=["sunrise", "sunset", "day_cycle"]),
+        Param("pace", "Pace", "int", 2, 1, 5),
+    ]
+
+    def setup(self) -> None:
+        self.stars = [(self.rng.randrange(WIDTH), self.rng.randrange(11)) for _ in range(12)]
+        self.hills = [16 + round(1.2 * math.sin(x * 0.45) + 0.8 * math.sin(x * 0.21 + 1)) for x in range(WIDTH)]
+
+    def _elevation(self) -> float:
+        n = 70 / self.p["pace"]  # frames for one rise
+        mode = self.p["mode"]
+        if mode == "day_cycle":
+            return max(-1.0, min(1.0, math.sin(self.t / (2 * n) * math.pi - math.pi / 2) * 1.15))
+        hold = 18 / self.p["pace"] + 8
+        k = self.t % int(n + hold)
+        v = min(1.0, k / n)
+        if mode == "sunset":
+            v = 1.0 - v
+        return -1.0 + v * 2.0
+
+    def render(self) -> Frame:
+        e = self._elevation()
+        # Each sky row turns from one keyframe to the next, the rows near the horizon first.
+        pos = (e + 1.0) / 2.0 * (len(SKY_KEYS) - 1)
+        frame = blank()
+        for y in range(16):
+            k = max(0, min(len(SKY_KEYS) - 1, int(round(pos + (y - 8) * 0.04))))
+            frame[y * WIDTH: y * WIDTH + WIDTH] = [SKY_KEYS[k][y]] * WIDTH
+        for x, y in self.stars:
+            if frame[y * WIDTH + x] == OFF and (x * 7 + y + self.t // 3) % 11:
+                frame[y * WIDTH + x] = WHITE
+        if e < -0.55:
+            _sprite(frame, CRESCENT, 3, 2, {"#": WHITE})
+        sy = 15.5 - e * 11
+        r = 2.4
+        for y in range(HEIGHT):
+            for x in range(WIDTH):
+                d = math.hypot(x - 13, y - sy)
+                if d < r:
+                    frame[y * WIDTH + x] = YELLOW if (e > 0.25 or d < r - 1) else ORANGE
+        for x in range(WIDTH):
+            for y in range(self.hills[x], HEIGHT):
+                if e > -0.2:
+                    c = GREEN
+                else:
+                    c = (INDIGO if e > -0.6 else OFF) if y == self.hills[x] else OFF
+                frame[y * WIDTH + x] = c
+        return frame
+
+
+@register
+class Candles(Effect):
+    id = "candles"
+    name = "Candlelight"
+    icon = "mdi:candle"
+    description = "Candles with softly flickering, swaying flames."
+    params = [
+        Param("count", "Candles", "int", 1, 1, 3),
+        Param("wax", "Wax", "color", "white"),
+        Param("flicker", "Flicker", "int", 2, 1, 3),
+    ]
+
+    def setup(self) -> None:
+        layouts = {1: [(8, 12)], 2: [(4, 11), (12, 13)], 3: [(2, 13), (8, 10), (14, 14)]}
+        self.candles = [[x, top, 5, 0] for x, top in layouts[self.p["count"]]]  # x, body top, flame height, sway
+        self.wax = one_color(self.p["wax"], WHITE)
+
+    def render(self) -> Frame:
+        frame = blank()
+        f = self.p["flicker"]
+        for c in self.candles:
+            x, top = c[0], c[1]
+            if self.rng.random() < 0.25 * f:
+                c[2] = max(4, min(6, c[2] + self.rng.choice((-1, 1))))
+            if self.rng.random() < 0.15 * f:
+                c[3] = self.rng.choice((-1, 1)) if c[3] == 0 else 0
+            for y in range(top, HEIGHT):
+                for dx in range(4):
+                    frame[y * WIDTH + x + dx] = self.wax
+            yb, cx, h, s = top - 1, x + 1, c[2], c[3]
+            put(frame, cx, yb, BLUE)
+            put(frame, cx + 1, yb, BLUE)
+            for k in (1, 2):
+                put(frame, cx - 1, yb - k, ORANGE)
+                put(frame, cx, yb - k, WHITE if k == 1 else YELLOW)
+                put(frame, cx + 1, yb - k, YELLOW)
+                put(frame, cx + 2, yb - k, ORANGE)
+            put(frame, cx + min(s, 0), yb - 3, YELLOW)
+            put(frame, cx + 1 + max(s, 0), yb - 3, ORANGE)
+            for k in range(4, h + 1):
+                put(frame, cx + (1 if s > 0 else 0) + (s if k > 4 else 0), yb - k, RED if k == h else ORANGE)
+        return frame
+
+
+@register
+class AuroraForest(Effect):
+    id = "aurora_forest"
+    name = "Aurora over the forest"
+    icon = "mdi:pine-tree"
+    description = "Northern-light curtains of rays ripple above snowy pines under the stars."
+    params = [
+        Param("palette", "Colours", "choice", "aurora", options=["aurora", "cool", "warm", "rainbow"]),
+        Param("trees", "Trees", "bool", True),
+    ]
+    COLORS = {
+        "aurora": [GREEN, GREEN, MINT, CYAN, PURPLE, MAGENTA],
+        "cool": [CYAN, SKY, BLUE, INDIGO, PURPLE, MAGENTA],
+        "warm": [YELLOW, AMBER, ORANGE, RED, PINK, MAGENTA],
+        "rainbow": [GREEN, YELLOW, ORANGE, RED, PURPLE, BLUE],
+    }
+
+    def setup(self) -> None:
+        self.colors = self.COLORS[self.p["palette"]]
+        self.stars = [(self.rng.randrange(WIDTH), self.rng.randrange(9)) for _ in range(10)]
+
+    def render(self) -> Frame:
+        t = self.t * 0.3
+        frame = blank()
+        for x, y in self.stars:
+            frame[y * WIDTH + x] = WHITE
+        for x in range(WIDTH):
+            # The lower edge waves; each ray's length flickers.
+            edge = 8.0 + 2.0 * math.sin(x * 0.33 + t) + 1.0 * math.sin(x * 0.8 - t * 1.4)
+            ray = 0.5 + 0.5 * math.sin(x * 1.7 + t * 0.9) * math.sin(x * 0.45 - t * 0.5)
+            if ray < 0.18:
+                continue
+            top = edge - 2.5 - ray * 6
+            for y in range(max(0, int(round(top))), int(round(edge)) + 1):
+                d = (edge - y) / max(1.0, edge - top)
+                frame[y * WIDTH + x] = self.colors[min(len(self.colors) - 1, int(d * len(self.colors)))]
+        for x in range(WIDTH):
+            frame[19 * WIDTH + x] = WHITE
+            if x % 7 == 3 or x % 9 == 7:
+                frame[18 * WIDTH + x] = WHITE
+        if self.p["trees"]:
+            for tx, h in ((3, 5), (9, 4), (15, 6)):
+                for k in range(h):
+                    w = (k + 2) // 2 if k else 0
+                    for dx in range(-w, w + 1):
+                        put(frame, tx + dx, 18 - h + k, GREEN)
+                put(frame, tx, 18, AMBER)
+        return frame
+
+
+@register
+class StarryNight(Effect):
+    id = "starry_night"
+    name = "Starry night"
+    icon = "mdi:moon-waning-crescent"
+    description = "A calm night sky: stars twinkle one by one, now and then a shooting star, and the moon."
+    params = [
+        Param("colors", "Stars", "palette", "ice"),
+        Param("stars", "How many", "int", 3, 1, 5),
+        Param("shooting", "Shooting stars", "int", 3, 0, 5),
+        Param("moon", "Moon", "bool", True),
+    ]
+
+    def setup(self) -> None:
+        self.colors = palette(self.p["colors"])
+        cells = self.rng.sample(range(PIXELS), 12 + self.p["stars"] * 6)
+        moon = self.p["moon"]
+        self.stars = {i: self.rng.choice(self.colors) for i in cells if not (moon and i % WIDTH > 13 and i // WIDTH < 8)}
+        self.dark: dict[int, int] = {}
+        self.shot: list[float] | None = None
+
+    def render(self) -> Frame:
+        frame = blank()
+        for i in list(self.dark):
+            self.dark[i] -= 1
+            if self.dark[i] <= 0:
+                del self.dark[i]
+        if self.rng.random() < 0.6:
+            self.dark[self.rng.choice(list(self.stars))] = self.rng.randint(1, 3)
+        for i, c in self.stars.items():
+            if i not in self.dark:
+                frame[i] = c
+        if self.p["moon"]:
+            _sprite(frame, [".##..", "##...", "#....", "#....", "##...", ".##.."], 15, 1, {"#": YELLOW})
+        if self.shot is None and self.p["shooting"] and self.rng.random() < 0.025 * self.p["shooting"]:
+            self.shot = [self.rng.uniform(2, 14), self.rng.uniform(0, 4), self.rng.choice((-1.6, 1.6))]
+        if self.shot:
+            x, y, vx = self.shot
+            for k in range(5):
+                put(frame, x - vx * k * 0.6, y - k * 0.6, WHITE if k == 0 else (YELLOW if k < 3 else AMBER))
+            self.shot[0] += vx
+            self.shot[1] += 1.6
+            if not (-6 < self.shot[0] < WIDTH + 6 and self.shot[1] < 13):
+                self.shot = None
+        return frame
+
+
+def ring_pixels(radius: float, cx: float = 9.5, cy: float = 9.5) -> list[tuple[int, int]]:
+    """Pixels on a circle, clockwise from 12 o'clock."""
+    pts: dict[tuple[int, int], float] = {}
+    for k in range(720):
+        a = k / 720 * 2 * math.pi
+        p = (int(round(cx + math.sin(a) * radius)), int(round(cy - math.cos(a) * radius)))
+        if p not in pts:
+            pts[p] = a
+    return sorted(pts, key=pts.get)
+
+
+@register
+class Loading(Effect):
+    id = "loading"
+    name = "Loading ring"
+    icon = "mdi:loading"
+    description = "A spinner: a glowing tail chases round a ring – or eight dots take turns."
+    params = [
+        Param("colors", "Colours", "palette", "cool"),
+        Param("style", "Style", "choice", "ring", options=["ring", "double", "dots"]),
+        Param("size", "Size", "int", 7, 3, 9),
+        Param("tail", "Tail", "int", 8, 2, 20),
+        Param("track", "Show track", "bool", False),
+    ]
+
+    def setup(self) -> None:
+        self.colors = palette(self.p["colors"])
+        self.ring = ring_pixels(self.p["size"] + 0.2)
+
+    def render(self) -> Frame:
+        frame = blank()
+        track = (BLUE if self.colors[0] == INDIGO else INDIGO) if self.p["track"] else OFF
+        if self.p["style"] == "dots":
+            r = self.p["size"] - 0.5
+            for k in range(8):
+                a = k / 8 * 2 * math.pi
+                x, y = 9.5 + math.sin(a) * r, 9.5 - math.cos(a) * r
+                age = (self.t - k) % 8
+                c = WHITE if age == 0 else self.colors[(age - 1) % len(self.colors)] if age < 3 else track
+                for dx, dy in ((-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)):
+                    put(frame, x + dx, y + dy, c)
+            return frame
+        n = len(self.ring)
+        for x, y in self.ring:
+            frame[y * WIDTH + x] = track
+        tail = min(self.p["tail"], n // (2 if self.p["style"] == "double" else 1) - 2)
+        heads = [self.t % n] if self.p["style"] == "ring" else [self.t % n, (self.t + n // 2) % n]
+        for head in heads:
+            for k in range(tail, -1, -1):
+                x, y = self.ring[(head - k) % n]
+                frame[y * WIDTH + x] = WHITE if k == 0 else self.colors[min(len(self.colors) - 1, (k - 1) * len(self.colors) // tail)]
+        return frame
+
+
+@register
+class XmasLights(Effect):
+    id = "xmas_lights"
+    name = "Christmas lights"
+    icon = "mdi:string-lights"
+    description = "Strings of bulbs draped across the curtain – chasing, running or twinkling."
+    params = [
+        Param("colors", "Colours", "palette", "christmas"),
+        Param("mode", "Pattern", "choice", "chase", options=["chase", "running", "alternate", "twinkle"]),
+        Param("strings", "Strings", "int", 3, 2, 4),
+    ]
+
+    def setup(self) -> None:
+        self.colors = palette(self.p["colors"])
+        n = self.p["strings"]
+        self.bulbs: list[tuple[int, int]] = []
+        for s in range(n):
+            y0 = 1 + s * (18 // n)
+            sag = 3 if n > 2 else 5
+            for x in range(s % 2, WIDTH, 2):
+                self.bulbs.append((x, int(round(y0 + sag * (1 - ((x - 9.5) / 10) ** 2)))))
+        self.on = [True] * len(self.bulbs)
+
+    def render(self) -> Frame:
+        frame = blank()
+        mode, cols, t = self.p["mode"], self.colors, self.t
+        for i, (x, y) in enumerate(self.bulbs):
+            if mode == "chase":
+                c = cols[(i + t) % len(cols)]
+            elif mode == "running":
+                c = cols[i % len(cols)] if (i - t) % 3 == 0 else OFF
+            elif mode == "alternate":
+                c = cols[i % len(cols)] if (i + t) % 2 == 0 else OFF
+            else:
+                if self.rng.random() < 0.12:
+                    self.on[i] = not self.on[i]
+                c = cols[i % len(cols)] if self.on[i] else OFF
+            put(frame, x, y, c)
+        return frame
+
+
+@register
+class Pong(Effect):
+    id = "pong"
+    name = "Table tennis"
+    icon = "mdi:table-tennis"
+    description = "Two paddles rally a ball across the net and keep score."
+    params = [Param("left", "Left player", "color", "cyan"), Param("right", "Right player", "color", "pink")]
+
+    def setup(self) -> None:
+        from .font import FONTS, text_mask  # noqa: PLC0415
+
+        self.digits = [text_mask(str(n), FONTS["small"]) for n in range(10)]
+        self.cols = (one_color(self.p["left"], CYAN), one_color(self.p["right"], PINK))
+        self.pad = [10.0, 10.0]
+        self.score = [0, 0]
+        self._serve(self.rng.choice((-1, 1)))
+
+    def _serve(self, d: int) -> None:
+        self.ball = [9.5, self.rng.uniform(9, 15)]
+        self.v = [float(d), self.rng.choice((-0.5, 0.5, -1.0, 1.0))]
+        self.miss = self.rng.random() < 0.3
+
+    def render(self) -> Frame:
+        b, v = self.ball, self.v
+        b[0] += v[0]
+        b[1] += v[1]
+        if b[1] < 7 or b[1] > 19:
+            v[1] = -v[1]
+            b[1] = max(7.0, min(19.0, b[1]))
+        side = 0 if v[0] < 0 else 1
+        # The paddle the ball flies to follows it; sometimes it is too slow.
+        near = abs(b[0] - (0 if side == 0 else 19)) < 6
+        target = b[1] - 1.5 + (4 if self.miss and near else 0)
+        self.pad[side] = max(7.0, min(16.0, self.pad[side] + max(-1.0, min(1.0, target - self.pad[side]))))
+        px = 1 if side == 0 else 18
+        if (side == 0 and b[0] <= px + 0.5) or (side == 1 and b[0] >= px - 0.5):
+            if self.pad[side] - 0.5 <= b[1] <= self.pad[side] + 3.5:
+                v[0] = -v[0]
+                v[1] = max(-1.0, min(1.0, round((b[1] - self.pad[side] - 1.5) * 0.5) * 0.5)) or 0.5
+                b[0] = px + (1 if side == 0 else -1)
+                self.miss = self.rng.random() < 0.18
+            else:
+                self.score[1 - side] = (self.score[1 - side] + 1) % 10
+                self._serve(1 if side == 0 else -1)
+        frame = blank()
+        for y in range(7, HEIGHT, 2):
+            frame[y * WIDTH + 9] = INDIGO
+            frame[y * WIDTH + 10] = INDIGO
+        for i, s in enumerate(self.score):
+            for dy, row in enumerate(self.digits[s]):
+                for dx, on in enumerate(row):
+                    if on:
+                        put(frame, (5 if i == 0 else 12) + dx, 1 + dy, self.cols[i])
+        for i, x in enumerate((1, 18)):
+            for k in range(4):
+                put(frame, x, round(self.pad[i]) + k, self.cols[i])
+        put(frame, b[0], b[1], WHITE)
+        return frame
+
+
+@register
+class Fireflies(Effect):
+    id = "fireflies"
+    name = "Fireflies"
+    icon = "mdi:bee-flower"
+    description = "Fireflies drift over the grass on a summer night, blinking on and off."
+    params = [
+        Param("count", "Fireflies", "int", 7, 3, 12),
+        Param("color", "Glow", "color", "lime"),
+        Param("grass", "Grass", "bool", True),
+    ]
+
+    def setup(self) -> None:
+        self.color = one_color(self.p["color"], LIME)
+        self.flies = [[self.rng.uniform(1, 18), self.rng.uniform(2, 15), 0.0, 0.0, self.rng.randint(0, 13)] for _ in range(self.p["count"])]
+        self.grass = [self.rng.choice((1, 2, 2, 3)) for _ in range(WIDTH)]
+
+    def render(self) -> Frame:
+        frame = blank()
+        if self.p["grass"]:
+            for x, h in enumerate(self.grass):
+                for k in range(h):
+                    frame[(19 - k) * WIDTH + x] = GREEN
+        for f in self.flies:
+            f[2] = max(-0.6, min(0.6, f[2] + self.rng.uniform(-0.25, 0.25)))
+            f[3] = max(-0.4, min(0.4, f[3] + self.rng.uniform(-0.2, 0.2)))
+            f[0] = max(0.0, min(19.0, f[0] + f[2]))
+            f[1] = max(0.0, min(15.0, f[1] + f[3]))
+            f[4] = (f[4] + 1) % 14
+            if f[4] < 7:
+                put(frame, f[0], f[1], YELLOW if f[4] == 3 else self.color)
         return frame
 
 

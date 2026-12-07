@@ -29,7 +29,12 @@ async function actionLabel(app, a) {
     case "scene":
       return `Scene ${a.scene}${app.info.scene_names?.[a.scene] ? " · " + app.info.scene_names[a.scene] : ""}`;
     case "clock":
-      return `Clock (${a.style || "big"})`;
+      return a.style === "countdown" ? `Countdown${a.label ? " · " + a.label : ""}` : `Clock (${String(a.style || "big").replace("_", " + ")})`;
+    case "home": {
+      const st = app.hass?.states?.[a.screens?.[0]?.entity];
+      const n = a.screens?.length || 0;
+      return `Home · ${st?.attributes?.friendly_name || a.screens?.[0]?.entity || "?"}${n > 1 ? ` +${n - 1}` : ""}`;
+    }
     case "music":
       return `Music · mode ${a.mode || 1}`;
     case "off":
@@ -54,7 +59,9 @@ function keyOf(a) {
     case "scene":
       return `scene:${a.scene}`;
     case "clock":
-      return `clock:${a.style || "big"}`;
+      return a.style === "countdown" || a.style === "weather" || (a.seconds && a.seconds !== "off")
+        ? "custom"
+        : `clock:${a.style || "big"}`;
     case "music":
       return `music:${a.mode || 1}`;
     case "off":
@@ -87,7 +94,7 @@ async function pickerHtml(app, id, current, { allowNone = false } = {}) {
   if (key === "custom") html += opt("custom", `This design: ${await actionLabel(app, current)}`);
   if (lib.items.length) html += `<optgroup label="Library">${lib.items.map((i) => opt(`item:${i.id}`, (i.favorite ? "★ " : "") + i.name)).join("")}</optgroup>`;
   if (lib.playlists.length) html += `<optgroup label="Playlists">${lib.playlists.map((p) => opt(`playlist:${p.id}`, p.name)).join("")}</optgroup>`;
-  html += `<optgroup label="Basics">${opt("clock:big", "Clock (big)")}${opt("clock:small", "Clock (small)")}${opt("music:1", "Music (microphone)")}${opt("off", "Turn the curtain off")}</optgroup>`;
+  html += `<optgroup label="Basics">${opt("clock:big", "Clock (big)")}${opt("clock:small", "Clock (small)")}${opt("clock:analog", "Clock (analog)")}${opt("clock:binary", "Clock (binary)")}${opt("clock:date", "Date")}${opt("clock:time_date", "Time + date")}${opt("music:1", "Music (microphone)")}${opt("off", "Turn the curtain off")}</optgroup>`;
   html += `<optgroup label="Effects">${cat.effects.map((e) => opt(`effect:${e.id}`, e.name)).join("")}</optgroup>`;
   html += `<optgroup label="Gallery">${cat.gallery.map((g) => opt(`gallery:${g.id}`, g.name)).join("")}</optgroup>`;
   html += `<optgroup label="Built-in scenes">${Array.from({ length: app.info.scenes || 106 }, (_, i) => opt(`scene:${i + 1}`, `Scene ${i + 1}${names[i + 1] ? " · " + names[i + 1] : ""}`)).join("")}</optgroup>`;
@@ -240,7 +247,7 @@ class LibraryTab extends Tab {
     box.classList.toggle("hide", !item);
     if (!item) return;
     const t = item.action.type;
-    const editable = ["picture", "animation", "effect", "text", "gallery"].includes(t);
+    const editable = ["picture", "animation", "effect", "text", "gallery", "clock", "live", "home"].includes(t);
     const admin = this.app.isAdmin;
     const info = [TYPE_LABELS[t] || t];
     if (t === "animation") info.push(`${item.action.frame_count} frames`);
@@ -323,6 +330,12 @@ class LibraryTab extends Tab {
       } else if (act.type === "text") {
         app.openTab("text");
         app.tabs.text.load(act);
+      } else if (act.type === "clock" || act.type === "live") {
+        app.openTab("clock");
+        app.tabs.clock.load(act);
+      } else if (act.type === "home") {
+        app.openTab("home");
+        app.tabs.home.load(act);
       } else if (act.type === "gallery") {
         app.openTab("gallery");
         await app.catalogue;

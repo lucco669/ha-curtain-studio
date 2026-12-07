@@ -6,7 +6,11 @@ playlists, the scheduler, services and the page all use the same format:
   {"type": "picture",   "frame": [400 bytes], "movement": "still", "speed": 40}
   {"type": "animation", "frames": [[...], ...], "durations": [ms, ...], "loops": 0}
   {"type": "text",      "text": "...", "mode": "auto", "font": "normal", "color": "white", ...}
-  {"type": "clock",     "style": "big", "hours_color": "white", "minutes_color": "yellow"}
+  {"type": "clock",     "style": "big", "hours_color": "white", "minutes_color": "yellow",
+                        "accent_color": "cyan", "seconds": "off|dot|fill", "lang": "auto|en|pl",
+                        "target": "12-24", "label": "XMAS", "weather_entity": "weather.home"}
+                        styles: big small analog binary date time_date countdown weather
+  {"type": "home",      "screens": [{"entity": "sensor.x", "style": "value", ...}], "seconds": 10}  (home.py)
   {"type": "live",      "template": "{{ ... }}", "mode": "auto", "interval": 30, ...}
   {"type": "effect",    "effect": "fire", "params": {...}}
   {"type": "gallery",   "id": "xmas_tree", "movement": "still", "speed": 40}
@@ -23,24 +27,36 @@ native movement for it.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 
 from .color import RAINBOW, parse_color
 from .const import DOMAIN, MOVEMENTS, OFF
 from .effects import make_effect, preview_frames, simulate_movement
-from .render import Frame, render_clock, render_marquee, render_static, validate_frame
+from .home import home_source, preview_home, render_screen, validate_home
+from .render import (
+    CLOCK_STYLES,
+    SECONDS_MODES,
+    Frame,
+    clock_frame,
+    clock_ticks_every_second,
+    parse_target,
+    render_marquee,
+    render_static,
+    validate_frame,
+)
 
 if TYPE_CHECKING:
     from .library import Library
 
 ACTION_TYPES = (
     "picture", "animation", "text", "clock", "live", "effect", "gallery",
-    "scene", "music", "item", "playlist", "off",
+    "scene", "music", "item", "playlist", "off", "home",
 )
 MAX_ANIMATION_FRAMES = 300
 
@@ -50,6 +66,8 @@ class Show(NamedTuple):
     hold: float | None
     movement: str = "still"
     speed: int = 40
+    # Set by the source when it wants to redraw before `hold` ends (e.g. a sensor changed).
+    wake: asyncio.Event | None = None
 
 
 def _color(value: Any, default: int | str) -> int | str:
@@ -102,6 +120,16 @@ def validate_action(hass: HomeAssistant | None, action: Any) -> dict[str, Any]:
     elif t == "live":
         if not str(action.get("template", "")).strip():
             raise ValueError("template is empty")
+    elif t == "clock":
+        if action.get("style", "big") not in CLOCK_STYLES:
+            raise ValueError(f"clock style must be one of {', '.join(CLOCK_STYLES)}")
+        if action.get("seconds", "off") not in SECONDS_MODES:
+            raise ValueError(f"seconds must be one of {', '.join(SECONDS_MODES)}")
+        if action.get("style") == "countdown":
+            if parse_target(action.get("target", ""), dt_util.now()) is None:
+                raise ValueError("countdown needs a target: 2026-12-24, 2026-12-24 18:00, 12-24, 24.12 or 18:30")
+    elif t == "home":
+        validate_home(action)
     elif t == "effect":
         make_effect(action.get("effect", ""), action.get("params") or {})
     elif t == "gallery":
@@ -151,16 +179,15 @@ async def action_source(hass: HomeAssistant, action: dict[str, Any], *, repeat: 
             yield step
         return
 
-    if t == "clock":
-        style = action.get("style", "big")
-        hc = _color(action.get("hours_color"), 255)
-        mc = _color(action.get("minutes_color"), 30)
-        bg = _bg(action.get("background"))
-        while True:
-            now = dt_util.now()
-            frame = render_clock(now.hour, now.minute, hours_color=hc, minutes_color=mc, bg=bg, style=style)
-            now = dt_util.now()
-            yield Show(frame, 60.3 - now.second - now.microsecond / 1e6)
+    if t in ("clock", "home"):
+        # These hold state listeners: close them as soon as the job ends.
+        inner = _clock_source(hass, action) if t == "clock" else home_source(hass, action)
+        try:
+            async for step in inner:
+                yield step
+        finally:
+            await inner.aclose()
+        return
 
     if t == "live":
         async for step in _live_source(hass, action):
@@ -230,6 +257,83 @@ async def _text_source(a: dict[str, Any], repeat: bool) -> AsyncIterator[Show]:
             return
 
 
+def _clock_options(hass: HomeAssistant | None, a: dict[str, Any]) -> dict[str, Any]:
+    accent = _color(a.get("accent_color"), 90)
+    lang = a.get("lang") or "auto"
+    if lang == "auto":
+        lang = "pl" if hass is not None and str(hass.config.language or "").startswith("pl") else "en"
+    return {
+        "style": a.get("style", "big"),
+        "hours_color": _color(a.get("hours_color"), 255),
+        "minutes_color": _color(a.get("minutes_color"), 30),
+        "accent_color": accent if isinstance(accent, int) else 90,
+        "bg": _bg(a.get("background")),
+        "seconds": a.get("seconds", "off"),
+        "lang": lang,
+        "label": str(a.get("label", "") or ""),
+    }
+
+
+def clock_weather(hass: HomeAssistant | None, a: dict[str, Any]) -> dict[str, Any] | None:
+    """Condition and temperature for the weather clock (weather entity and/or a temperature sensor)."""
+    if hass is None:
+        return None
+    out: dict[str, Any] = {}
+    w = hass.states.get(a.get("weather_entity") or "")
+    if w is not None:
+        if w.entity_id.startswith("weather."):
+            out["condition"] = w.state
+            out["temperature"] = w.attributes.get("temperature")
+        else:
+            out["temperature"] = w.state
+    t = hass.states.get(a.get("temperature_entity") or "")
+    if t is not None:
+        out["temperature"] = t.state
+    if out.get("temperature") in ("unknown", "unavailable", None, ""):
+        out.pop("temperature", None)
+    return out
+
+
+def clock_now_frame(hass: HomeAssistant | None, a: dict[str, Any], now: Any) -> Frame:
+    opts = _clock_options(hass, a)
+    target = parse_target(a.get("target", ""), now) if opts["style"] == "countdown" else None
+    weather = clock_weather(hass, a) if opts["style"] == "weather" else None
+    return clock_frame(now, target=target, weather=weather, **opts)
+
+
+async def _clock_source(hass: HomeAssistant, a: dict[str, Any]) -> AsyncIterator[Show]:
+    """Redraw on the minute, or every second when seconds are shown; the engine sends only changed LEDs."""
+    from homeassistant.helpers.event import async_track_state_change_event  # noqa: PLC0415
+
+    wake: asyncio.Event | None = None
+    unsub = None
+    watch = [e for e in (a.get("weather_entity"), a.get("temperature_entity")) if e]
+    if a.get("style") == "weather" and watch:
+        wake = asyncio.Event()
+
+        @callback
+        def changed(_event: Any) -> None:
+            wake.set()
+
+        unsub = async_track_state_change_event(hass, watch, changed)
+    try:
+        while True:
+            now = dt_util.now()
+            frame = clock_now_frame(hass, a, now)
+            target = parse_target(a.get("target", ""), now) if a.get("style") == "countdown" else None
+            if wake is not None:
+                wake.clear()
+            now = dt_util.now()
+            if clock_ticks_every_second(a.get("style", "big"), a.get("seconds", "off"), now, target):
+                hold = 1.02 - now.microsecond / 1e6
+            else:
+                hold = 60.3 - now.second - now.microsecond / 1e6
+            yield Show(frame, hold, wake=wake)
+    finally:
+        if unsub is not None:
+            unsub()
+
+
 async def _live_source(hass: HomeAssistant, a: dict[str, Any]) -> AsyncIterator[Show]:
     tpl = Template(str(a["template"]), hass)
     font = a.get("font", "normal")
@@ -267,13 +371,9 @@ def thumbnail(hass: HomeAssistant | None, action: dict[str, Any]) -> Frame:
                 scale=int(action.get("scale", 1) or 1),
             )[0]
         if t == "clock":
-            now = dt_util.now()
-            return render_clock(
-                now.hour, now.minute,
-                hours_color=_color(action.get("hours_color"), 255),
-                minutes_color=_color(action.get("minutes_color"), 30),
-                style=action.get("style", "big"),
-            )
+            return clock_now_frame(hass, action, dt_util.now())
+        if t == "home":
+            return render_screen(hass, action["screens"][0], bg=_bg(action.get("background")))
         if t == "effect":
             effect = make_effect(action["effect"], action.get("params") or {}, seed=7)
             frame = effect.next()
@@ -321,6 +421,18 @@ async def preview_action(hass: HomeAssistant, action: dict[str, Any], count: int
             "streamed": effect.kind == "live",
             "type": t,
         }
+    if t == "home":
+        frames = await preview_home(hass, action)
+        return {"frames": frames, "durations": [2500] * len(frames), "native": False, "streamed": False, "type": t}
+    if t == "clock":
+        from datetime import timedelta  # noqa: PLC0415
+
+        now = dt_util.now()
+        target = parse_target(action.get("target", ""), now) if action.get("style") == "countdown" else None
+        if clock_ticks_every_second(action.get("style", "big"), action.get("seconds", "off"), now, target):
+            frames = [clock_now_frame(hass, action, now + timedelta(seconds=k)) for k in range(12)]
+            return {"frames": frames, "durations": [1000] * len(frames), "native": False, "streamed": True, "type": t}
+        return {"frames": [clock_now_frame(hass, action, now)], "durations": [1000], "native": False, "streamed": False, "type": t}
     frames: list[Frame] = []
     durations: list[int] = []
     total = 0.0

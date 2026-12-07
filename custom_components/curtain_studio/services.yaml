@@ -193,7 +193,7 @@ show_pixels:
 
 show_clock:
   name: Show clock
-  description: Show the time, updated every minute.
+  description: Show the time (big, small, analog, binary), the date, a countdown or time with the weather. Only changed LEDs are sent.
   fields:
     curtain:
       name: Curtain
@@ -219,7 +219,60 @@ show_clock:
       default: big
       selector:
         select:
-          options: [big, small]
+          options: [big, small, analog, binary, date, time_date, countdown, weather]
+    accent_color:
+      name: Accent colour
+      description: Seconds, dial marks, weekday and labels.
+      default: cyan
+      selector:
+        text:
+    seconds:
+      name: Seconds
+      description: "dot: a dot runs round the edge (analog: round the dial; binary: a seconds column); fill: the border fills up."
+      default: "off"
+      selector:
+        select:
+          options: ["off", dot, fill]
+    lang:
+      name: Language
+      description: Weekday and month names (date styles, countdown).
+      default: auto
+      selector:
+        select:
+          options: [auto, en, pl]
+    target:
+      name: Countdown to
+      description: "Countdown style: 2026-12-24, 2026-12-24 18:00, 12-24 (every year), 24.12 or 18:30 (every day)."
+      example: "12-24"
+      selector:
+        text:
+    label:
+      name: Label
+      description: Countdown style, up to 5 letters.
+      example: XMAS
+      selector:
+        text:
+    weather_entity:
+      name: Weather entity
+      description: Weather style – icon and temperature.
+      selector:
+        entity:
+          domain: weather
+    temperature_entity:
+      name: Temperature sensor
+      description: Weather style – use this sensor's temperature instead of the weather entity's.
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    duration:
+      name: Duration
+      description: Seconds; empty = until something else is shown.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
 
 show_live:
   name: Show live text
@@ -467,3 +520,84 @@ music:
 resume_schedule:
   name: Resume schedule
   description: Apply the schedule's current slot again (after something was shown by hand).
+
+show_home:
+  name: Show Home screen
+  description: Show Home Assistant entities as small screens – a big value with an icon, a history graph or a state icon. Redraws when they change; several entities take turns.
+  fields:
+    curtain:
+      name: Curtain
+      selector:
+        text:
+    entity:
+      name: Entities
+      required: true
+      selector:
+        entity:
+          multiple: true
+    style:
+      name: Show as
+      default: value
+      selector:
+        select:
+          options: [value, graph, icon]
+    label:
+      name: Label
+      description: Up to 5 letters instead of the unit (e.g. OUT, PV).
+      selector:
+        text:
+    icon:
+      name: Icon
+      default: auto
+      selector:
+        select:
+          options: [auto, none, sun, moon, partly, cloud, rain, pouring, snow, storm, fog, wind, snowflake, thermometer, drop, bolt, solar, home, battery, door, door_open, window, window_open, person, leaf, bulb, fire, gauge, plug, water, dot]
+    color:
+      name: Colour
+      description: auto, temperature, humidity, battery, co2, scale (min → max, blue → red) or a colour name.
+      default: auto
+      selector:
+        text:
+    min:
+      name: Minimum
+      selector:
+        number:
+          min: -100000
+          max: 100000
+          mode: box
+    max:
+      name: Maximum
+      selector:
+        number:
+          min: -100000
+          max: 100000
+          mode: box
+    bar:
+      name: Level bar
+      default: false
+      selector:
+        boolean:
+    hours:
+      name: Graph history
+      default: 24
+      selector:
+        number:
+          min: 1
+          max: 168
+          unit_of_measurement: h
+    seconds:
+      name: Seconds per screen
+      default: 10
+      selector:
+        number:
+          min: 3
+          max: 3600
+          unit_of_measurement: s
+    duration:
+      name: Duration
+      description: Seconds; empty = until something else is shown.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s

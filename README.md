@@ -1,25 +1,37 @@
 # Curtain Studio for Hello Fairy
 
 A standalone Home Assistant integration and page for the **Hello Fairy 20×20 LED curtain** (400 pixels, Bluetooth).
-It gives you a light entity, animated effects, a picture gallery, text and clocks, drawing, image/GIF upload,
-a library with playlists, and a weekly scheduler. Everything runs locally in Home Assistant, with no cloud and no phone app.
+It gives you a light entity, 46 animated effects, a picture gallery, text, eight clock styles, Home Assistant
+sensors as little screens, drawing, image/GIF upload, a library with playlists, and a weekly scheduler.
+Everything runs locally in Home Assistant, with no cloud and no phone app.
 
-![Effects](docs/effects.gif)
+![Effects](docs/effects-nature.gif)
 
 Curtain Studio talks to the curtain itself, through Home Assistant's Bluetooth (a local adapter or an ESPHome Bluetooth proxy).
 No other integration is needed.
+
+### Which curtain is it?
+
+The 2×2 m, 400-LED Bluetooth curtain sold by Action as *Zasłona świetlna / LED curtain light*, article **3217804**
+(9 W, 2 × 2 m, 5 m cable, controlled by the Hello Fairy app and a remote).
+Action has no English shop; the same article in a few countries:
+[Poland](https://www.action.com/pl-pl/p/3217804/zaslona-swietlna/) ·
+[Germany](https://www.action.com/de-de/p/3217804/led-lichterkettenvorhang/) ·
+[Netherlands](https://www.action.com/nl-nl/p/3217804/led-gordijnverlichting/) ·
+[France](https://www.action.com/fr-fr/p/3217804/eclairage-rideau-led/).
+Other shops sell the same curtain under other names; if the Hello Fairy app shows it as a 20×20 curtain, it should work.
 
 ## What you get
 
 - **A light entity.** On/off, colour, brightness, and every effect and built-in scene in its effect list. It works in dashboards, voice assistants and scenes.
 - **Automatic discovery.** Home Assistant finds the curtain over Bluetooth and offers to set it up.
 - **A sidebar page, "Curtain Studio".** A live preview of the curtain, with tabs for everything below. It works on a phone too.
-- **34 effects.** Aurora, fire, plasma, fireworks, galaxy, ocean sunset, rotating 3D cube, kaleidoscope, aquarium, heartbeat, meteors, Matrix rain, Game of Life and more.
-  - Waving flags: EU with rotating stars, Poland, Ukraine, Germany, France, Italy, Sweden, Norway, UK, USA, rainbow.
-  - Each effect has its own settings (palette, colour, speed, density…). The preview animates in the browser before anything is sent.
+- **46 effects,** each with its own settings. The preview animates in the browser before anything is sent. [All of them are shown below.](#effects)
 - **69 gallery pictures and small animations.** Christmas, hearts, weather, food, animals, icons, flags.
 - **Text.** Static pages, scrolling text, or a short word the curtain scrolls by itself. Two fonts, Polish letters included.
-- **Clock and live text.** Any template, for example the outdoor temperature or PV power, refreshed on an interval.
+- **Clocks.** Big, small, analog, binary, date, time + date, a countdown, and time with the weather. Seconds can run around the border.
+- **Home.** Any Home Assistant entity as a small screen: a big value with an icon, a 24-hour graph from the history, or a state icon. Redraws when the entity changes; several screens take turns.
+- **Live text.** Any template, for example the outdoor temperature or PV power, refreshed on an interval.
 - **Draw.** Pen, line, rectangle, fill and picker tools, undo/redo, and several frames with onion skin. Live mode sends each stroke to the curtain.
 - **Image / GIF.** Paste, drop or give a URL. You get fit, zoom, pan, rotate, mirror, saturation, black/white points and hue, with a live preview. Animated GIFs keep their frames.
 - **The curtain's own 106 built-in scenes and its music mode,** one click each.
@@ -28,11 +40,7 @@ No other integration is needed.
 - **Scheduler.** Weekly rules: days of the week, from/until a time or sunrise/sunset ± minutes, what to show, and the brightness.
   - The first matching rule wins. A fallback runs when nothing matches.
   - A timeline shows the week. Showing something by hand pauses the schedule until the next rule change, or until you press *Resume*.
-- **Entities and services** for automations: show text, an effect or a library item from any automation, script or voice assistant.
-
-![More effects](docs/effects-more.gif)
-
-![Gallery](docs/gallery.gif)
+- **Entities and services** for automations: show text, an effect, a clock, a Home screen or a library item from any automation, script or voice assistant.
 
 ## Requirements
 
@@ -42,6 +50,7 @@ No other integration is needed.
   - Curtain Studio checks this and tells you if the link is too small.
 - A **Hello Fairy 20×20** curtain. Tested with firmware 4.7.2. Other sizes and string lights are not supported.
 - The Hello Fairy phone app must not be connected at the same time: the curtain takes one connection.
+- For Home graphs: the Recorder (on by default).
 
 ## Install
 
@@ -72,12 +81,13 @@ Disable or remove the curtain's entry in *Hello Fairy Bluetooth Lights* first. C
 
 | Tab | What it does |
 | --- | --- |
-| Effects | Animated effects with their settings and a live preview |
+| Effects | 46 animated effects with their settings and a live preview |
 | Gallery | Pictures and small animations, by category, with search |
 | Text | Static / scrolling / native text, colours, fonts |
 | Image | Upload, paste or link a picture or GIF and adjust it |
 | Draw | Pixel editor with frames; *Live* sends while you draw |
-| Clock | Clock styles, plus live templates (weather, sensors…) |
+| Clock | Eight clock styles, seconds on the border, countdowns, weather; plus live templates |
+| Home | Home Assistant entities as screens: value, graph or icon, with presets |
 | Built-in | The curtain's 106 own scenes and the music mode |
 | Library | Saved items, favourites, playlists |
 | Schedule | Weekly rules, sunrise/sunset, fallback, timeline |
@@ -85,6 +95,164 @@ Disable or remove the curtain's entry in *Hello Fairy Bluetooth Lights* first. C
 
 The bar at the bottom always shows what is ready to send. Choose a duration ("until stopped", 5 min, 1 h…),
 then **Save** it to the library or **Show** it on the curtain.
+
+## Effects
+
+Every effect, with every setting. *Italics* are the defaults. Palettes: rainbow, christmas, warm, cool, aurora,
+party, ice, fire, polska, love; colours: white, red, orange, amber, gold, yellow, lime, green, mint, cyan, sky, blue,
+indigo, purple, violet, magenta, pink, rose. The animations below are rendered by the integration's own code.
+
+### Nature
+
+Fire, northern lights, a whole day in the sky, sea, storm, snow and fireflies.
+
+![Nature](docs/effects-nature.gif)
+
+| Effect | What it shows | Settings |
+| --- | --- | --- |
+| **Fire** `fire` | Flickering flames rising from the bottom. | Colours: fire / blue / green / purple / rainbow (*fire*)<br>Flame height 1–3 (*2*) |
+| **Aurora** `aurora` | Northern lights: soft bands of green, cyan and violet drifting across the sky. | Colours: aurora / cool / warm / rainbow (*aurora*)<br>Stars on/off (*on*) |
+| **Aurora over the forest** `aurora_forest` | Northern-light curtains of rays ripple above snowy pines under the stars. | Colours: aurora / cool / warm / rainbow (*aurora*)<br>Trees on/off (*on*) |
+| **Sunrise** `sunrise` | Night fades into dawn and the sun climbs over the hills – or sets again. | Show: sunrise / sunset / day_cycle (*sunrise*)<br>Pace 1–5 (*2*) |
+| **Ocean waves** `ocean` | Rolling sea with white crests under a sky – or a sunset. | Sky: sunset / night / off (*sunset*)<br>Waves 1–3 (*2*) |
+| **Rain storm** `storm` | Slanted rain with the odd lightning bolt. | Rain 1–5 (*3*)<br>Lightning on/off (*on*) |
+| **Snowfall** `snowfall` | Snowflakes drift down and pile up; when the drift gets deep it melts and starts again. | Snow 1–5 (*3*)<br>Snow colour: any colour (*white*)<br>Sky: off / blue / indigo (*off*) |
+| **Fireflies** `fireflies` | Fireflies drift over the grass on a summer night, blinking on and off. | Fireflies 3–12 (*7*)<br>Glow: any colour (*lime*)<br>Grass on/off (*on*) |
+
+### Space
+
+Galaxies, a night sky with shooting stars, warp speed, planets and a rotating cube.
+
+![Space](docs/effects-space.gif)
+
+| Effect | What it shows | Settings |
+| --- | --- | --- |
+| **Spiral galaxy** `galaxy` | A two-armed galaxy slowly turning around its bright core. | Colours: any palette or colour (*cool*) |
+| **Starry night** `starry_night` | A calm night sky: stars twinkle one by one, now and then a shooting star, and the moon. | Stars: any palette or colour (*ice*)<br>How many 1–5 (*3*)<br>Shooting stars 0–5 (*3*)<br>Moon on/off (*on*) |
+| **Meteor shower** `meteors` | Shooting stars streak diagonally across a starry sky. | Colours: any palette or colour (*ice*)<br>Meteors 1–6 (*3*)<br>Stars on/off (*on*) |
+| **Warp stars** `warp` | Flying through space – stars stream out from the centre. | Colours: any palette or colour (*ice*)<br>Stars 1–5 (*3*) |
+| **Solar system** `orbits` | Planets circling the sun on their own orbits. | Show orbits on/off (*off*) |
+| **Spinning cube** `cube` | A glowing 3D wireframe cube tumbling in space. | Colours: any palette or colour (*cool*)<br>Size 1–3 (*2*) |
+| **Radar** `radar` | A sweeping radar beam with blips. | Colour: any colour (*green*) |
+| **DNA helix** `helix` | A double helix twisting upward, with rungs between the strands. | Colours: classic / rainbow / ice (*classic*) |
+
+### Games
+
+Little games that play themselves: a chomper chase, falling blocks, snake, table tennis, Game of Life.
+
+![Games](docs/effects-games.gif)
+
+| Effect | What it shows | Settings |
+| --- | --- | --- |
+| **Chomper chase** `chase` | A hungry chomper eats its way through three rows of dots, with little bugs on its tail. | Chomper: any colour (*yellow*)<br>Bugs 0–3 (*2*)<br>Dots: any colour (*white*) |
+| **Falling blocks** `blocks` | Blocks fall, slide into place and full rows flash away – the curtain plays by itself. | Colours: classic / rainbow / ice / fire (*classic*)<br>Block size 1–2 (*2*) |
+| **Snake** `snake` | A snake hunts apples and grows longer – it steers itself and starts over when stuck. | Snake: any palette or colour (*green*)<br>Apple: any colour (*red*)<br>Cell size 1–2 (*2*) |
+| **Table tennis** `pong` | Two paddles rally a ball across the net and keep score. | Left player: any colour (*cyan*)<br>Right player: any colour (*pink*) |
+| **Game of Life** `life` | Conway's cellular automaton; colour shows how old each cell is. Restarts when it settles. | Colours: cool / warm / rainbow / aurora (*cool*) |
+| **Bouncing balls** `bounce` | Little balls bounce around and leave a short trail. | Colours: any palette or colour (*party*)<br>Balls 1–8 (*4*)<br>Trails on/off (*on*) |
+| **Equalizer** `equalizer` | Dancing music bars, green to red. | Colours: classic / rainbow / ice (*classic*) |
+| **Code rain** `matrix` | Falling streams of code with bright heads. | Colour: any colour (*green*)<br>Streams 1–5 (*3*) |
+
+### Cosy & festive
+
+Christmas lights, candles, fireworks and hearts.
+
+![Cosy & festive](docs/effects-cosy.gif)
+
+| Effect | What it shows | Settings |
+| --- | --- | --- |
+| **Christmas lights** `xmas_lights` | Strings of bulbs draped across the curtain – chasing, running or twinkling. | Colours: any palette or colour (*christmas*)<br>Pattern: chase / running / alternate / twinkle (*chase*)<br>Strings 2–4 (*3*) |
+| **Candlelight** `candles` | Candles with softly flickering, swaying flames. | Candles 1–3 (*1*)<br>Wax: any colour (*white*)<br>Flicker 1–3 (*2*) |
+| **Twinkle** `twinkle` | Lights sparkle on and off at random, like fairy lights. | Colours: any palette or colour (*christmas*)<br>How many 1–6 (*3*)<br>Background: off / red / green / blue / purple / white (*off*) |
+| **Fireworks** `fireworks` | Rockets climb and burst into colourful sparks. | Colours: any palette or colour (*rainbow*)<br>Rockets at once 1–4 (*2*) |
+| **Floating hearts** `hearts` | Little hearts float up the curtain. | Colours: any palette or colour (*warm*)<br>Hearts 1–5 (*3*) |
+| **Raining hearts** `heart_rain` | Hearts big and small drift down the curtain. | Colours: any palette or colour (*love*)<br>Hearts 2–9 (*5*) |
+| **Heartbeat monitor** `heartbeat` | A hospital-monitor line drawing heartbeats across the curtain. | Colour: any colour (*lime*)<br>Beating heart on/off (*on*) |
+| **Aquarium** `aquarium` | Little fish swim past swaying seaweed while bubbles rise. | Fish 1–5 (*3*)<br>Water: off / blue / indigo (*off*) |
+
+### Patterns & flags
+
+Colour patterns, a loading spinner and waving flags (all flags are below).
+
+![Patterns & flags](docs/effects-patterns.gif)
+
+| Effect | What it shows | Settings |
+| --- | --- | --- |
+| **Plasma** `plasma` | Slowly flowing waves of colour over the whole curtain. | Colours: rainbow / warm / cool / aurora / party (*rainbow*)<br>Wave size 1–4 (*2*)<br>Flow speed 1–5 (*2*) |
+| **Lava lamp** `lava` | Blobs of colour slowly merge and split. | Colours: warm / cool / party / aurora (*warm*)<br>Blobs 2–6 (*4*) |
+| **Kaleidoscope** `kaleidoscope` | Mirror-symmetric patterns that keep folding into new shapes. | Colours: any palette or colour (*party*)<br>Pieces 3–8 (*5*) |
+| **Ripples** `ripple` | Rings spread out like drops falling into water. | Colours: any palette or colour (*cool*)<br>Drops 1–4 (*2*) |
+| **Rainbow** `rainbow` | A rainbow that keeps shifting – every LED changes, so it updates about once a second. | Shape: diagonal / horizontal / vertical / circle / spiral (*diagonal*)<br>Flow speed 1–5 (*2*) |
+| **Loading ring** `loading` | A spinner: a glowing tail chases round a ring – or eight dots take turns. | Colours: any palette or colour (*cool*)<br>Style: ring / double / dots (*ring*)<br>Size 3–9 (*7*)<br>Tail 2–20 (*8*)<br>Show track on/off (*off*) |
+| **Waving flag** `flag` | A flag rippling in the wind. The EU flag's ring of stars slowly turns. | Flag: 11 flags (*eu*)<br>Wind 0–3 (*2*) |
+
+### Smooth
+
+These are moved by the curtain's own scrolling, so they glide instead of stepping.
+
+![Smooth](docs/effects-smooth.gif)
+
+| Effect | What it shows | Settings |
+| --- | --- | --- |
+| **Gentle snow** `snow_drift` | Snowflakes glide down smoothly – the curtain moves them itself. Moved by the curtain itself, so it runs smoothly. | Colour: any palette or colour (*white*)<br>Snow 1–6 (*3*)<br>Curtain speed 0–100 (*40*) |
+| **Gentle rain** `rain_drift` | Streaks of rain falling smoothly. Moved by the curtain itself, so it runs smoothly. | Colour: any palette or colour (*ice*)<br>Rain 1–6 (*3*)<br>Curtain speed 0–100 (*40*) |
+| **Passing stars** `star_drift` | A starry sky sliding slowly sideways. Moved by the curtain itself, so it runs smoothly. | Colours: any palette or colour (*ice*)<br>Stars 1–6 (*3*)<br>Curtain speed 0–100 (*40*) |
+| **Rainbow river** `rainbow_scroll` | Rainbow stripes flowing smoothly. Moved by the curtain itself, so it runs smoothly. | Direction: left / right / up / down (*left*)<br>Curtain speed 0–100 (*40*) |
+| **Bubbles** `bubbles` | Bubbles rising smoothly. Moved by the curtain itself, so it runs smoothly. | Colours: any palette or colour (*cool*)<br>Bubbles 2–7 (*4*)<br>Curtain speed 0–100 (*40*) |
+| **Party blink** `confetti` | Colourful confetti blinking – the curtain does the blinking. Moved by the curtain itself, so it runs smoothly. | Colours: any palette or colour (*party*)<br>Confetti 1–6 (*3*)<br>Curtain speed 0–100 (*40*) |
+| **Breathing glow** `glow` | The whole curtain in one colour (or a gradient), gently breathing. Moved by the curtain itself, so it runs smoothly. | Colours: any palette or colour (*warm*)<br>Pattern: solid / gradient / stripes / dots (*gradient*)<br>Curtain speed 0–100 (*40*) |
+
+### All flags
+
+EU (with rotating stars), Poland, Ukraine, Germany, France, Italy, Sweden, Norway, UK, USA and a rainbow flag, all waving.
+
+![Flags](docs/effects-flags.gif)
+
+### The same effects, other settings
+
+![Settings variants](docs/effects-options.gif)
+
+## Clocks
+
+![Clocks](docs/clocks.gif)
+
+| Style | What it shows |
+| --- | --- |
+| Big | Hours above minutes, large digits |
+| Small | HH:MM on one line |
+| Analog | A clock face with hour, minute (and seconds) hands |
+| Binary | Hours, minutes and seconds as columns of bits |
+| Date | Weekday, day and month (English or Polish) |
+| Time + date | HH:MM, weekday and DD.MM |
+| Countdown | Days, hours:minutes or minutes:seconds to a date or time, with a short label |
+| Weather | HH:MM with the weather icon and the temperature from a weather or temperature entity |
+
+- **Seconds:** off, a dot running around the border, or the border filling up over the minute.
+- **Colours:** hours, minutes, an accent colour and the background.
+- **Countdown targets:** `2026-12-24`, `2026-12-24 18:00`, `24.12`, `12-24` (every year) or `18:30` (every day).
+- Only the LEDs that change are sent. Without seconds the clock sends once a minute.
+
+## Home
+
+Turn any Home Assistant entity into a little screen. The picker searches all your entities, and *Quick start* presets
+find the usual ones for you: outdoor temperature, PV power now, energy today, indoor climate, doors and windows.
+
+![Home screens](docs/home-screens.png)
+
+- **Value:** a big number with an icon, the label and unit. Watts become kW, decimals are chosen for you. An optional level bar along the bottom.
+- **Graph:** the last hours from the Recorder as a small area chart, with the current value on top.
+- **Icon:** a large icon for the state: weather, battery level, door/window open or shut, motion and presence, smoke, leaks, lights.
+- **Colours:** automatic (picked from the kind of sensor), fixed, by temperature (blue → green → red), humidity, CO₂, battery, or a min–max scale.
+- Several screens take turns. A screen redraws as soon as its entity changes, and only the changed LEDs are sent.
+- Weather and climate entities work too (temperature, condition, current/target temperature, heating or cooling).
+
+![Home rotation](docs/home-rotation.gif)
+
+## Gallery
+
+All 69 pictures and small animations:
+
+![Gallery](docs/gallery-all.gif)
 
 ## Automations
 
@@ -108,12 +276,66 @@ data:
 ```
 
 ```yaml
+# A slow sunset
+action: curtain_studio.show_effect
+data:
+  effect: sunrise
+  params: { mode: sunset, pace: 1 }
+```
+
+```yaml
 # Text with a colour
 action: curtain_studio.show_text
 data:
   text: "Dinner! 🍝"
   mode: scroll
   color: orange
+```
+
+```yaml
+# Analog clock with a seconds dot on the border
+action: curtain_studio.show_clock
+data:
+  style: analog
+  seconds: dot
+```
+
+```yaml
+# Countdown to Christmas Eve
+action: curtain_studio.show_clock
+data:
+  style: countdown
+  target: "12-24"
+  label: XMAS
+```
+
+```yaml
+# Time and weather
+action: curtain_studio.show_clock
+data:
+  style: weather
+  weather_entity: weather.home
+```
+
+```yaml
+# PV power and the outdoor temperature, 10 s each
+action: curtain_studio.show_home
+data:
+  entity:
+    - sensor.pv_power
+    - sensor.outdoor_temperature
+  style: value
+  seconds: 10
+```
+
+```yaml
+# Outdoor temperature over the last 24 hours
+action: curtain_studio.show_home
+data:
+  entity: sensor.outdoor_temperature
+  style: graph
+  color: temperature
+  hours: 24
 ```
 
 ```yaml
@@ -125,11 +347,12 @@ data:
 ```
 
 Other services:
-- `show_picture`, `show_image` (URL or file path), `show_pixels`, `show_clock`
+- `show_picture`, `show_image` (URL or file path), `show_pixels`
 - `scene` (built-in 1–106), `music`
 - `stop`, `resume_schedule`, `settings`, `speed_test`
 
-The full field list is in *Developer tools → Actions*.
+The full field list is in *Developer tools → Actions*. For several Home screens with different styles,
+build them in the Home tab and save them to the library, then `play` the library item.
 
 Entities (one device per curtain):
 - *Curtain Studio* light: on/off, colour, brightness, effects and built-in scenes

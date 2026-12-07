@@ -214,12 +214,23 @@ class CurtainEngine:
         finally:
             self._changed(state="idle", job=None, fps=None)
 
-    async def wait(self, seconds: float | None) -> bool:
-        """Sleep unless stopped (None = until stopped). Returns False when the job should end."""
+    async def wait(self, seconds: float | None, wake: asyncio.Event | None = None) -> bool:
+        """Sleep unless stopped (None = until stopped); `wake` ends the sleep early.
+        Returns False when the job should end."""
         if self._stop.is_set():
             return False
         if seconds is not None and seconds <= 0:
             return True
+        if wake is not None:
+            if wake.is_set():
+                return True
+            waiters = [asyncio.ensure_future(self._stop.wait()), asyncio.ensure_future(wake.wait())]
+            try:
+                await asyncio.wait(waiters, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for w in waiters:
+                    w.cancel()
+            return not self._stop.is_set()
         try:
             await asyncio.wait_for(self._stop.wait(), timeout=seconds)
         except TimeoutError:
@@ -246,7 +257,7 @@ class CurtainEngine:
                 wait = step.hold - (monotonic() - t0)
                 if deadline is not None:
                     wait = min(wait, deadline - monotonic())
-                if not await self.wait(wait):
+                if not await self.wait(wait, step.wake):
                     return False
             if deadline is not None:
                 # Content ran out before its slot ended: keep the last frame.

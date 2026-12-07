@@ -1,4 +1,4 @@
-// Curtain Studio – tabs that make something to show: effects, gallery, text, image, draw, clock, built-in scenes.
+// Curtain Studio – tabs that make something to show: effects, gallery, text, image, draw, clock, home, built-in scenes.
 const V = new URL(import.meta.url).search;
 const ui = await import(new URL(`./ui.js${V}`, import.meta.url).href);
 const {
@@ -7,6 +7,7 @@ const {
 } = ui;
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
+const { HomeTab } = await import(new URL(`./tabs_home.js${V}`, import.meta.url).href);
 
 // ===================================================================== Effects
 class EffectsTab extends Tab {
@@ -920,6 +921,30 @@ const TEMPLATES = [
   ["Sun", "{{ 'Day' if is_state('sun.sun', 'above_horizon') else 'Night' }}"],
   ["Christmas", "{{ ((as_datetime(now().year ~ '-12-24') - now()).days + 1) }} days"],
 ];
+const CLOCK_STYLES = [
+  ["big", "Big", "Hours over minutes"],
+  ["small", "Small", "One line"],
+  ["analog", "Analog", "Hands on a dial"],
+  ["binary", "Binary", "Each digit in bits"],
+  ["date", "Date", "Weekday, day, month"],
+  ["time_date", "Time + date", "Time, weekday, date"],
+  ["countdown", "Countdown", "Days or hours left"],
+  ["weather", "Weather", "Time, weather icon, temperature"],
+];
+const BORDER = ["big", "small", "time_date", "weather"];
+const TICK = ["analog", "binary"];
+const LANG = ["date", "time_date", "countdown"];
+const STYLE_HINT = {
+  big: "Sends only the digits that change, once a minute.",
+  small: "Sends only the digits that change, once a minute.",
+  analog: "Hour and minute hands; the accent colour marks the hours. With seconds, a white dot runs round the dial.",
+  binary: "Read each column bottom-up: 1, 2, 4, 8. Hours, minutes and (optionally) seconds.",
+  date: "Changes once a day.",
+  time_date: "Time on top, the weekday and the date below.",
+  countdown: "Shows days left; on the last day hours and minutes, in the last hour minutes and seconds.",
+  weather: "Time on top; the weather entity gives the icon, the temperature is coloured from cold blue to hot red.",
+};
+const TARGETS = [["Christmas", "12-24"], ["New Year", "01-01"], ["Tonight 18:00", "18:00"]];
 
 class ClockTab extends Tab {
   static id = "clock";
@@ -928,16 +953,19 @@ class ClockTab extends Tab {
   constructor(app) {
     super(app);
     this.sub = "clock";
-    this.s = { style: "big", hours: "white", minutes: "yellow", lcolor: "white", lmode: "auto" };
+    this.s = {
+      style: "big", hours: "white", minutes: "yellow", accent: "cyan", seconds: "off", lang: "auto",
+      target: "12-24", label: "XMAS", weather: "", temp: "", lcolor: "white", lmode: "auto",
+    };
     this.preview = debounce(() => this.action() && this.app.previewAction(this.action(), { label: this.sub === "clock" ? "Clock" : "Live text" }), 400);
   }
   html() {
     return `<div class="row" style="margin-top:0">${segHtml("ck_sub", [["clock", "Clock"], ["live", "Live text"]], "clock")}</div>
       <div data-sub="clock">
-        <div class="field"><label>Style</label>${segHtml("ck_style", [["big", "Big – two rows"], ["small", "Small"]], "big")}</div>
-        <div class="field"><label>Hours</label>${chipsHtml("ck_h", "white")}</div>
-        <div class="field"><label>Minutes</label>${chipsHtml("ck_m", "yellow")}</div>
-        <p class="hint">The clock sends only the digits that change, once a minute.</p>
+        <div class="grid-thumbs" id="ck_styles" style="grid-template-columns:repeat(auto-fill,minmax(96px,1fr))">${CLOCK_STYLES.map(
+          ([v, n, d]) => `<button class="tile ${v === "big" ? "on" : ""}" data-st="${v}" title="${esc(d)}"><canvas></canvas><div class="t">${esc(n)}</div></button>`,
+        ).join("")}</div>
+        <div id="ck_form"></div>
       </div>
       <div data-sub="live" class="hide">
         <textarea id="ck_tpl" placeholder="{{ states('sensor.outdoor_temperature') }}°"></textarea>
@@ -945,19 +973,33 @@ class ClockTab extends Tab {
         <div class="field"><label>Mode</label>${segHtml("ck_lmode", [["auto", "Auto"], ["static", "Still"], ["scroll", "Scroll"]], "auto")}</div>
         <div class="field"><label>Refresh every</label><div class="row" style="margin:0"><input type="number" id="ck_int" min="1" value="30"><span class="lbl">seconds</span></div></div>
         <div class="field"><label>Colour</label>${chipsHtml("ck_lc", "white", { extra: ["rainbow"] })}</div>
-        <p class="hint">Any Home Assistant template: sensors, weather, PV power, a countdown. Unchanged text is not re-sent.</p>
+        <p class="hint">Any Home Assistant template. Unchanged text is not re-sent. For sensors drawn nicely – icons, graphs, colours – use the <b>Home</b> tab.</p>
       </div>`;
   }
   mount() {
-    wireControls(this.pane, (name, v) => {
-      const key = { ck_style: "style", ck_h: "hours", ck_m: "minutes", ck_lc: "lcolor", ck_lmode: "lmode" }[name];
-      if (name === "ck_sub") {
-        this.sub = v;
-        this.$$("[data-sub]").forEach((s) => s.classList.toggle("hide", s.dataset.sub !== v));
-      } else if (key) this.s[key] = v;
+    const states = this.app.hass?.states || {};
+    this.s.weather = Object.keys(states).find((e) => e.startsWith("weather.")) || "";
+    wireControls(this.pane.querySelector("[data-sub=live]"), (name, v) => {
+      if (name === "ck_lc") this.s.lcolor = v;
+      if (name === "ck_lmode") this.s.lmode = v;
       this.preview();
       this.changed();
     });
+    wireControls(this.pane.querySelector(".row"), (name, v) => {
+      this.sub = v;
+      this.$$("[data-sub]").forEach((s) => s.classList.toggle("hide", s.dataset.sub !== v));
+      this.preview();
+      this.changed();
+    });
+    this.$$("#ck_styles .tile").forEach((t) =>
+      t.addEventListener("click", () => {
+        this.s.style = t.dataset.st;
+        this.$$("#ck_styles .tile").forEach((x) => x.classList.toggle("on", x === t));
+        this._form();
+        this.preview();
+        this.changed();
+      }),
+    );
     this.$("#ck_tpl").addEventListener("input", () => {
       this.preview();
       this.changed();
@@ -969,21 +1011,123 @@ class ClockTab extends Tab {
         this.changed();
       }),
     );
+    this._form();
+    this._thumbs();
+  }
+  _thumbs() {
+    this.$$("#ck_styles .tile").forEach((t) => {
+      const action = this._clock(t.dataset.st);
+      this.app
+        .ws({ type: "curtain_studio/thumbnail", action }, { quiet: true })
+        .then((r) => thumb(t.querySelector("canvas"), r.frame))
+        .catch(() => {});
+    });
+  }
+  _form() {
+    const s = this.s;
+    const st = s.style;
+    const states = this.app.hass?.states || {};
+    const weathers = Object.keys(states).filter((e) => e.startsWith("weather.")).sort();
+    const temps = Object.values(states)
+      .filter((x) => x.entity_id.startsWith("sensor.") && x.attributes.device_class === "temperature")
+      .sort((a, b) => (a.attributes.friendly_name || "").localeCompare(b.attributes.friendly_name || ""));
+    const handsLabel = st === "analog" ? ["Hour hand", "Minute hand"] : st === "date" ? ["Day", "Month"] : st === "countdown" ? ["Number", "Second part"] : ["Hours", "Minutes"];
+    const secOpts = TICK.includes(st) ? [["off", "Off"], ["dot", "Show"]] : [["off", "Off"], ["dot", "Running dot"], ["fill", "Filling border"]];
+    this.$("#ck_form").innerHTML = `
+      <div class="field"><label>${handsLabel[0]}</label>${chipsHtml("ck_h", s.hours)}</div>
+      <div class="field"><label>${handsLabel[1]}</label>${chipsHtml("ck_m", s.minutes)}</div>
+      ${st === "big" || st === "small" ? "" : `<div class="field"><label>Accent</label>${chipsHtml("ck_a", s.accent)}</div>`}
+      ${BORDER.includes(st) || TICK.includes(st) ? `<div class="field"><label>Seconds</label>${segHtml("ck_sec", secOpts, s.seconds === "fill" && TICK.includes(st) ? "dot" : s.seconds)}</div>` : ""}
+      ${LANG.includes(st) ? `<div class="field"><label>Language</label>${segHtml("ck_lang", [["auto", "Auto"], ["en", "English"], ["pl", "Polski"]], s.lang)}</div>` : ""}
+      ${st === "countdown" ? `<div class="field"><label>Count down to</label><div><input type="text" id="ck_target" value="${esc(s.target)}" placeholder="12-24 · 2026-12-24 18:00 · 18:30" style="width:100%">
+          <div class="filters" style="margin:6px 0 0">${TARGETS.map(([l, v]) => `<button class="fchip" data-tg="${esc(v)}">${esc(l)}</button>`).join("")}</div></div></div>
+        <div class="field"><label>Label</label><input type="text" id="ck_label" maxlength="5" value="${esc(s.label)}" placeholder="e.g. XMAS" style="width:110px"></div>` : ""}
+      ${st === "weather" ? `<div class="field"><label>Weather</label><select id="ck_weather"><option value="">–</option>${weathers.map((e) => `<option value="${esc(e)}" ${e === s.weather ? "selected" : ""}>${esc(states[e].attributes.friendly_name || e)}</option>`).join("")}</select></div>
+        <div class="field"><label>Temperature from</label><select id="ck_temp"><option value="">The weather entity</option>${temps.map((x) => `<option value="${esc(x.entity_id)}" ${x.entity_id === s.temp ? "selected" : ""}>${esc(x.attributes.friendly_name || x.entity_id)}</option>`).join("")}</select></div>` : ""}
+      <p class="hint">${STYLE_HINT[st] || ""}</p>`;
+    const form = this.$("#ck_form");
+    const upd = (thumbs = false) => {
+      if (thumbs) this._thumbs();
+      this.preview();
+      this.changed();
+    };
+    wireControls(form, (name, v) => {
+      const key = { ck_h: "hours", ck_m: "minutes", ck_a: "accent", ck_sec: "seconds", ck_lang: "lang" }[name];
+      if (key) s[key] = v;
+      upd(["ck_h", "ck_m", "ck_a"].includes(name));
+    });
+    form.querySelector("#ck_target")?.addEventListener("input", debounce((ev) => ((s.target = ev.target.value.trim()), upd()), 400));
+    form.querySelector("#ck_label")?.addEventListener("input", debounce((ev) => ((s.label = ev.target.value.trim().toUpperCase()), upd()), 400));
+    form.querySelectorAll("[data-tg]").forEach((b) =>
+      b.addEventListener("click", () => {
+        s.target = b.dataset.tg;
+        form.querySelector("#ck_target").value = s.target;
+        upd();
+      }),
+    );
+    form.querySelector("#ck_weather")?.addEventListener("change", (ev) => ((s.weather = ev.target.value), upd()));
+    form.querySelector("#ck_temp")?.addEventListener("change", (ev) => ((s.temp = ev.target.value), upd()));
   }
   show() {
     this.preview();
   }
+  _clock(style = this.s.style) {
+    const s = this.s;
+    const a = { type: "clock", style, hours_color: s.hours, minutes_color: s.minutes, accent_color: s.accent };
+    if (BORDER.includes(style) || TICK.includes(style)) a.seconds = TICK.includes(style) && s.seconds === "fill" ? "dot" : s.seconds;
+    if (LANG.includes(style)) a.lang = s.lang;
+    if (style === "countdown") Object.assign(a, { target: s.target || "12-24", label: s.label });
+    if (style === "weather") {
+      if (s.weather) a.weather_entity = s.weather;
+      if (s.temp) a.temperature_entity = s.temp;
+    }
+    return a;
+  }
   action() {
-    if (this.sub === "clock") return { type: "clock", style: this.s.style, hours_color: this.s.hours, minutes_color: this.s.minutes };
+    if (this.sub === "clock") return this._clock();
     const template = this.$("#ck_tpl")?.value.trim();
     if (!template) return null;
     return { type: "live", template, mode: this.s.lmode, interval: Number(this.$("#ck_int").value) || 30, color: this.s.lcolor };
   }
   describe() {
-    return this.sub === "clock" ? `Clock (${this.s.style})` : "Live text";
+    if (this.sub !== "clock") return "Live text";
+    const name = CLOCK_STYLES.find(([v]) => v === this.s.style)?.[1] || this.s.style;
+    return this.s.style === "countdown" && this.s.label ? `Countdown · ${this.s.label}` : `Clock (${name.toLowerCase()})`;
   }
   get emptyText() {
     return "Write a template";
+  }
+  load(action) {
+    const sub = action.type === "live" ? "live" : "clock";
+    this.sub = sub;
+    setSeg(this.pane, "ck_sub", sub);
+    this.$$("[data-sub]").forEach((x) => x.classList.toggle("hide", x.dataset.sub !== sub));
+    if (sub === "live") {
+      this.$("#ck_tpl").value = action.template || "";
+      this.$("#ck_int").value = action.interval || 30;
+      this.s.lmode = action.mode || "auto";
+      this.s.lcolor = action.color || "white";
+      setSeg(this.pane, "ck_lmode", this.s.lmode);
+    } else {
+      const s = this.s;
+      Object.assign(s, {
+        style: action.style || "big",
+        hours: action.hours_color ?? "white",
+        minutes: action.minutes_color ?? "yellow",
+        accent: action.accent_color ?? "cyan",
+        seconds: action.seconds || "off",
+        lang: action.lang || "auto",
+        target: action.target || s.target,
+        label: action.label ?? s.label,
+        weather: action.weather_entity || s.weather,
+        temp: action.temperature_entity || "",
+      });
+      this.$$("#ck_styles .tile").forEach((x) => x.classList.toggle("on", x.dataset.st === s.style));
+      this._form();
+      this._thumbs();
+    }
+    this.preview();
+    this.changed();
   }
 }
 
@@ -1091,4 +1235,4 @@ class BuiltinTab extends Tab {
   }
 }
 
-export const CREATE_TABS = [EffectsTab, GalleryTab, TextTab, ImageTab, DrawTab, ClockTab, BuiltinTab];
+export const CREATE_TABS = [EffectsTab, GalleryTab, TextTab, ImageTab, DrawTab, ClockTab, HomeTab, BuiltinTab];
