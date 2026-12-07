@@ -181,9 +181,12 @@ class CurtainStudioPanel extends HTMLElement {
         </details>
       </div>
       <div class="card work">
-        <nav class="tabbar" id="tabbar">${all
+        <nav class="tabbar" id="tabbar"><div class="tabs" id="tabs">${all
+          .filter((T) => !T || T.id !== "settings")
           .map((T) => (T ? `<button data-tab="${T.id}" title="${esc(T.label)}"><ha-icon icon="${T.icon}"></ha-icon><span>${esc(T.label)}</span></button>` : `<div class="sep"></div>`))
-          .join("")}</nav>
+          .join("")}</div>${
+          this.tabs.settings ? `<button class="gear" data-tab="settings" title="Settings"><ha-icon icon="mdi:cog-outline"></ha-icon></button>` : ""
+        }</nav>
         ${Object.values(this.tabs).map((t) => `<section class="pane hide" data-pane="${t.constructor.id}"></section>`).join("")}
         <div class="dock hide" id="dock">
           <canvas class="mini" id="dockmini" title="Back to the big preview"></canvas>
@@ -215,6 +218,30 @@ class CurtainStudioPanel extends HTMLElement {
       const t = ev.target.closest("button[data-tab]")?.dataset.tab;
       if (t) this.openTab(t);
     });
+    // One row of tabs: labels drop to icons (the open tab keeps its label) when they don't fit.
+    const bar = this.$("tabbar");
+    const strip = this.$("tabs");
+    this._fitTabs = () => {
+      bar.classList.remove("compact");
+      if (strip.scrollWidth > strip.clientWidth + 1) bar.classList.add("compact");
+      const on = strip.querySelector("button.on");
+      if (on) {
+        const left = on.offsetLeft - strip.offsetLeft;
+        if (left < strip.scrollLeft) strip.scrollLeft = left - 8;
+        else if (left + on.offsetWidth > strip.scrollLeft + strip.clientWidth)
+          strip.scrollLeft = left + on.offsetWidth - strip.clientWidth + 8;
+      }
+    };
+    new ResizeObserver(() => this._fitTabs()).observe(bar);
+    strip.addEventListener(
+      "wheel",
+      (ev) => {
+        if (strip.scrollWidth <= strip.clientWidth || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) return;
+        strip.scrollLeft += ev.deltaY;
+        ev.preventDefault();
+      },
+      { passive: false }
+    );
     this.$("dur").addEventListener("change", (ev) => this.savePrefs({ duration: ev.target.value }));
     this.$("show").addEventListener("click", () => this._dockShow());
     this.$("save").addEventListener("click", () => this._dockSave());
@@ -241,6 +268,7 @@ class CurtainStudioPanel extends HTMLElement {
       tab.mount();
     }
     this.$("tabbar").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === id));
+    this._fitTabs?.();
     this.shadowRoot.querySelectorAll("[data-pane]").forEach((p) => p.classList.toggle("hide", p !== tab.pane));
     tab.show?.(payload);
     this.updateDock();

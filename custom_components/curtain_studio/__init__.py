@@ -1,4 +1,4 @@
-"""Curtain Studio: text, images, animations and live screens for Hello Fairy LED curtains."""
+"""Curtain Studio: a standalone Home Assistant integration for Hello Fairy 20x20 LED curtains."""
 
 from __future__ import annotations
 
@@ -13,11 +13,13 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
+from . import protocol as proto
+from .ble import CurtainLink
 from .color import NAMED, RAINBOW, parse_color
 from .const import (
     CONF_ADDRESS,
@@ -36,11 +38,19 @@ from .player import CurtainEngine
 from .render import image_to_frames, render_clock, render_marquee, render_static, validate_frame
 from .scheduler import Scheduler
 from .sources import validate_action
-from .transport import NATIVE_SCENES, curtain_addresses
+from .transport import NATIVE_SCENES
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "1.0.0"
-PLATFORMS = [Platform.BUTTON, Platform.NUMBER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH, Platform.TEXT]
+VERSION = "2.0.0"
+PLATFORMS = [
+    Platform.BUTTON,
+    Platform.LIGHT,
+    Platform.NUMBER,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.TEXT,
+]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -60,14 +70,14 @@ def resolve_engine(hass: HomeAssistant, curtain: str | None) -> CurtainEngine:
     if key.upper() in pool:
         return pool[key.upper()]
     if "." in key:
-        # Accept the Hello Fairy light entity (or any entity of its device).
+        # Accept any entity of the curtain's device (the light, a sensor…).
         from homeassistant.helpers import device_registry as dr, entity_registry as er  # noqa: PLC0415
 
         ent = er.async_get(hass).async_get(key)
         if ent and ent.device_id:
             device = dr.async_get(hass).async_get(ent.device_id)
             for domain, ident in device.identifiers if device else ():
-                if domain in (HF_DOMAIN, DOMAIN) and ident.upper() in pool:
+                if domain == DOMAIN and ident.upper() in pool:
                     return pool[ident.upper()]
             for conn_type, value in device.connections if device else ():
                 if value.upper() in pool:
@@ -353,9 +363,9 @@ async def _register_services(hass: HomeAssistant) -> None:
         engine = resolve_engine(hass, call.data.get("curtain"))
         if "profile" in call.data:
             engine.profile = call.data["profile"]
-        if "brightness" in call.data:
-            engine.brightness = call.data["brightness"]
         engine._changed()  # noqa: SLF001
+        if "brightness" in call.data:
+            await engine.set_brightness(call.data["brightness"])
 
     async def speed_test(call: ServiceCall) -> ServiceResponse:
         engine = resolve_engine(hass, call.data.get("curtain"))
@@ -431,15 +441,6 @@ def _ws_engine(hass: HomeAssistant, connection, msg) -> CurtainEngine | None:
         return None
 
 
-def _scene_names() -> dict[int, str]:
-    """Names Hello Fairy knows for some of the built-in scenes."""
-    try:
-        from custom_components.hello_fairy_ble.const import EFFECT_PRESETS  # noqa: PLC0415
-    except Exception:  # noqa: BLE001
-        return {}
-    return {int(n): str(name) for name, n in EFFECT_PRESETS.items() if isinstance(n, int)}
-
-
 @websocket_api.websocket_command({vol.Required("type"): "curtain_studio/info"})
 @callback
 def ws_info(hass: HomeAssistant, connection, msg) -> None:
@@ -448,13 +449,12 @@ def ws_info(hass: HomeAssistant, connection, msg) -> None:
         {
             "version": VERSION,
             "curtains": [e.snapshot() for e in engines(hass).values()],
-            "available": curtain_addresses(hass),
             "fonts": list(FONTS),
             "profiles": list(PROFILES),
             "movements": list(MOVEMENTS),
             "colors": [RAINBOW, *NAMED],
             "scenes": NATIVE_SCENES,
-            "scene_names": _scene_names(),
+            "scene_names": proto.SCENE_NAMES,
             "categories": CATEGORIES,
         },
     )
@@ -648,11 +648,47 @@ def _frontend_hash() -> str:
     return f"{VERSION}-{digest.hexdigest()[:10]}"
 
 
+def hello_fairy_entry(hass: HomeAssistant, address: str) -> ConfigEntry | None:
+    """An enabled Hello Fairy Bluetooth Lights entry for the same curtain, if any.
+
+    Two integrations cannot share one curtain: each would hold its own
+    Bluetooth connection and they would interrupt each other.
+    """
+    for other in hass.config_entries.async_entries(HF_DOMAIN):
+        ids = {str(other.unique_id or "").upper(), str(other.data.get(CONF_ADDRESS, "")).upper()}
+        if address in ids and other.disabled_by is None:
+            return other
+    return None
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     address = entry.data[CONF_ADDRESS].upper()
-    engine = CurtainEngine(hass, address, entry.title)
+    other = hello_fairy_entry(hass, address)
+    if other is not None:
+        raise ConfigEntryError(
+            f"This curtain is also set up in Hello Fairy Bluetooth Lights ({other.title}). "
+            "Disable or remove that entry; both cannot drive one curtain."
+        )
+    link = CurtainLink(hass, address, entry.title)
+    engine = CurtainEngine(hass, link, entry.title)
     engines(hass)[address] = engine
     entry.runtime_data = engine
+    link.start()
+
+    @callback
+    def _device_details() -> None:
+        info = link.info
+        if info is None or getattr(link, "_registered_info", None) == info:
+            return
+        link._registered_info = info  # noqa: SLF001
+        registry = dr.async_get(hass)
+        device = registry.async_get_device(identifiers={(DOMAIN, address)})
+        if device:
+            registry.async_update_device(
+                device.id, sw_version=info.firmware or None, hw_version=info.model or None
+            )
+
+    entry.async_on_unload(link.add_listener(_device_details))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -662,5 +698,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await engine.stop()
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
+        await engine.link.stop()
         engines(hass).pop(engine.address, None)
     return ok

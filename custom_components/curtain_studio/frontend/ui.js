@@ -294,13 +294,21 @@ details.stats summary::-webkit-details-marker { display:none; }
 .stat b { display:block; font-size:15px; color: var(--primary-text-color); font-weight:500; }
 .errbar { background: rgba(198,40,40,.12); color: var(--error-color, #c62828); border-radius:var(--fe-ctl-r); padding:8px 10px; font-size:13px; display:flex; gap:8px; align-items:flex-start; }
 .work { display:flex; flex-direction:column; min-height:520px; }
-.tabbar { display:flex; flex-wrap:wrap; gap:4px; border-bottom:1px solid var(--divider-color); padding:8px 10px; }
+.tabbar { display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--divider-color); padding:8px 10px; }
+.tabbar .tabs { display:flex; align-items:center; gap:4px; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
+.tabbar .tabs::-webkit-scrollbar { display:none; }
 .tabbar button { display:inline-flex; align-items:center; gap:6px; height:var(--fe-ctl-h); padding:0 12px; background:none; border:none; font-size:14px; white-space:nowrap;
-  color: var(--secondary-text-color); cursor:pointer; border-radius:var(--fe-ctl-r); font-family:inherit; }
+  color: var(--secondary-text-color); cursor:pointer; border-radius:var(--fe-ctl-r); font-family:inherit; flex:none; }
 .tabbar button:hover { background: var(--secondary-background-color); color: var(--primary-text-color); }
 .tabbar button.on { color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), .14); font-weight:500; }
-.tabbar .sep { width:1px; background: var(--divider-color); margin:6px 4px; flex:none; }
-@media (max-width: 600px) { .tabbar button span { display:none; } .tabbar button { padding:0 10px; } .tabbar button.on span { display:inline; } }
+.tabbar .sep { width:1px; height:20px; background: var(--divider-color); margin:0 4px; flex:none; }
+/* Too many tabs for one row: icons only, the open tab keeps its label. */
+.tabbar.compact .tabs button { padding:0 10px; }
+.tabbar.compact .tabs button span { display:none; }
+.tabbar.compact .tabs button.on span { display:inline; }
+/* Settings sits apart, at the far end, as an icon button. */
+.tabbar .gear { width:var(--fe-ctl-h); padding:0; justify-content:center; border:1px solid var(--divider-color); }
+.tabbar .gear.on { border-color: transparent; }
 .pane { padding:16px; flex:1; }
 .pane.hide { display:none; }
 .dock { position:sticky; bottom:0; z-index:2; display:flex; flex-wrap:wrap; align-items:center; gap:8px; border-top:1px solid var(--divider-color);

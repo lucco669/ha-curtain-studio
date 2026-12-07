@@ -1,17 +1,25 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Curtain Studio",
-        "description": "Pick the Hello Fairy curtain that Curtain Studio should drive.",
+        "description": "Pick the Hello Fairy curtain to set up. Only curtains in range of a Bluetooth adapter or ESPHome Bluetooth proxy are listed.",
         "data": {
           "address": "Curtain"
         }
+      },
+      "confirm": {
+        "title": "Curtain Studio",
+        "description": "Set up {name}?"
       }
     },
     "abort": {
-      "no_curtains": "No Hello Fairy curtain is available. Add it with the Hello Fairy integration first.",
-      "already_configured": "This curtain is already set up."
+      "no_devices_found": "No Hello Fairy curtain found. Make sure it is powered, in range of a Bluetooth adapter or ESPHome Bluetooth proxy, and not connected to the phone app.",
+      "already_configured": "This curtain is already set up.",
+      "already_in_progress": "This curtain is already being set up.",
+      "not_supported": "This device is not a Hello Fairy curtain.",
+      "hello_fairy_in_use": "This curtain is set up in Hello Fairy Bluetooth Lights. Disable or remove it there first: two integrations cannot drive one curtain."
     }
   },
   "entity": {

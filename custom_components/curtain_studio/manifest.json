@@ -1,14 +1,27 @@
 {
   "domain": "curtain_studio",
   "name": "Curtain Studio for Hello Fairy",
-  "after_dependencies": ["hello_fairy_ble"],
-  "codeowners": ["@lucco669"],
+  "bluetooth": [
+    {
+      "local_name": "Hello Fairy-*",
+      "connectable": true
+    }
+  ],
+  "codeowners": [
+    "@lucco669"
+  ],
   "config_flow": true,
-  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "dependencies": [
+    "bluetooth_adapters",
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/lucco669/ha-curtain-studio",
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/lucco669/ha-curtain-studio/issues",
   "requirements": [],
-  "version": "1.0.0"
+  "version": "2.0.0"
 }

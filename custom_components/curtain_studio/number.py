@@ -37,5 +37,4 @@ class BrightnessNumber(EngineEntity, RestoreNumber, NumberEntity):
         return self.engine.brightness
 
     async def async_set_native_value(self, value: float) -> None:
-        self.engine.brightness = int(value)
-        self.engine._changed()  # noqa: SLF001
+        await self.engine.set_brightness(int(value))

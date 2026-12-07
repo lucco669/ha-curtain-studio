@@ -9,15 +9,15 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
-from .const import DEFAULT_PROFILE, HF_DOMAIN, PROFILES, SIGNAL_STATUS
+from .ble import CurtainLink
+from .color import parse_color
+from .const import DEFAULT_PROFILE, PROFILES, SIGNAL_STATUS
 from .render import Frame, blank, render_static
 from .sources import Show, action_source, library
-from .color import parse_color
-from .transport import UploadResult, find_api, monotonic, native_music, native_scene, upload_frame
+from .transport import UploadResult, monotonic, native_music, native_scene, upload_frame
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,9 +27,10 @@ FULL_EVERY = 20
 class CurtainEngine:
     """Drives one curtain. Jobs are cooperative: stop waits for the frame in flight."""
 
-    def __init__(self, hass: HomeAssistant, address: str, name: str) -> None:
+    def __init__(self, hass: HomeAssistant, link: CurtainLink, name: str) -> None:
         self.hass = hass
-        self.address = address.upper()
+        self.link = link
+        self.address = link.address
         self.name = name
         self.profile = DEFAULT_PROFILE
         self.brightness = 100
@@ -63,6 +64,21 @@ class CurtainEngine:
         self._last_brightness = None
         # Bumped on every job start, so the scheduler can tell its job from a manual one.
         self.job_serial = 0
+        # What the curtain shows when no job runs: "picture", "scene", "music", "color" or "off".
+        self.showing: str | None = None
+        self._native_action: dict[str, Any] | None = None
+        link.add_listener(self._link_changed)
+
+    @callback
+    def _link_changed(self) -> None:
+        if self.link.state.get("power") is False:
+            self.showing = "off"
+            self._full_next = self._clear_next = True
+        elif self.link.state.get("mode") == 1:
+            self.showing = "color"
+        for cb in list(self._listeners):
+            cb()
+        async_dispatcher_send(self.hass, SIGNAL_STATUS.format(self.address))
 
     # ------------------------------------------------------------------ status
     @callback
@@ -86,6 +102,12 @@ class CurtainEngine:
             "brightness": self.brightness,
             "status": dict(self.status),
             "frame": list(self.last_frame),
+            "link": {
+                "available": self.link.available,
+                "connected": self.link.connected,
+                "power": self.link.state.get("power"),
+                "error": self.link.last_error,
+            },
         }
 
     @property
@@ -102,7 +124,6 @@ class CurtainEngine:
         delta: bool = True,
         profile: str | None = None,
     ) -> UploadResult:
-        api, _coordinator = find_api(self.hass, self.address)
         # A moving picture is no longer where last_frame says.
         moving = self._last_movement != "still" or movement != "still"
         if (
@@ -115,7 +136,7 @@ class CurtainEngine:
             delta = False
         try:
             result = await upload_frame(
-                api,
+                self.link,
                 frame,
                 profile=profile or self.profile,
                 movement=movement,
@@ -145,6 +166,7 @@ class CurtainEngine:
         self._deltas_in_row = self._deltas_in_row + 1 if result.delta else 0
         self._last_movement = movement
         self._last_brightness = self.brightness
+        self.showing = "picture"
         self._changed(
             frames_sent=self.status["frames_sent"] + (1 if result.packets else 0),
             last_upload_s=round(result.seconds, 3) if result.packets else self.status["last_upload_s"],
@@ -167,18 +189,10 @@ class CurtainEngine:
         except Exception:  # noqa: BLE001 - job errors are reported in status
             pass
 
-    async def _stop_hello_fairy_jobs(self) -> None:
-        if self.hass.services.has_service(HF_DOMAIN, "stop_playlist"):
-            try:
-                await self.hass.services.async_call(HF_DOMAIN, "stop_playlist", {}, blocking=True)
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("hello_fairy_ble stop_playlist failed: %s", err)
-
     async def start(
         self, job: str, work: Callable[[], Awaitable[None]], *, origin: str = "manual", item: str | None = None
     ) -> int:
         await self.stop()
-        await self._stop_hello_fairy_jobs()
         self._stop = asyncio.Event()
         self._last_frame_at = None
         self._full_next = True
@@ -313,7 +327,6 @@ class CurtainEngine:
     async def native(self, action: dict[str, Any], *, origin: str = "manual", name: str | None = None) -> int:
         """Built-in scene or music mode: the curtain animates by itself, no uploads."""
         await self.stop()
-        await self._stop_hello_fairy_jobs()
         self.job_serial += 1
         try:
             label = await self._send_native(action)
@@ -324,9 +337,8 @@ class CurtainEngine:
         return self.job_serial
 
     async def _send_native(self, action: dict[str, Any]) -> str:
-        api, _coordinator = find_api(self.hass, self.address)
         if action["type"] == "scene":
-            await native_scene(api, int(action["scene"]), brightness=self.brightness, speed=action.get("speed"))
+            await native_scene(self.link, int(action["scene"]), brightness=self.brightness, speed=action.get("speed"))
             label = f"scene {action['scene']}"
         else:
             color = action.get("color", "auto")
@@ -335,7 +347,7 @@ class CurtainEngine:
                 c = parse_color(color, 0)
                 hue = 0 if not isinstance(c, int) or c > 180 else c * 2
             await native_music(
-                api,
+                self.link,
                 mode=int(action.get("mode", 1)),
                 sensitivity=int(action.get("sensitivity", 60)),
                 brightness=self.brightness,
@@ -348,29 +360,53 @@ class CurtainEngine:
         self._full_next = True
         self._clear_next = True
         self._last_movement = "native"
+        self.showing = action["type"]
+        self._native_action = dict(action)
         return label
 
     async def turn_off(self, *, origin: str = "manual") -> int:
-        """Stop and switch the curtain off (through Hello Fairy's light)."""
+        """Stop and switch the curtain off."""
         await self.stop()
-        await self._stop_hello_fairy_jobs()
         self.job_serial += 1
-        entity_id = self.light_entity()
-        if entity_id:
-            await self.hass.services.async_call("light", "turn_off", {"entity_id": entity_id}, blocking=True)
+        await self.link.set_power(False)
         self._full_next = True
         self._clear_next = True
+        self.showing = "off"
         self._changed(state="idle", job=None, origin=origin, item="off", error=None)
         return self.job_serial
 
-    def light_entity(self) -> str | None:
-        device = dr.async_get(self.hass).async_get_device(identifiers={(HF_DOMAIN, self.address)})
-        if device is None:
-            return None
-        for ent in er.async_entries_for_device(er.async_get(self.hass), device.id):
-            if ent.domain == "light":
-                return ent.entity_id
-        return None
+    async def turn_on(self) -> None:
+        """Switch on; the curtain resumes what it showed before."""
+        await self.link.set_power(True)
+        if self.showing == "off":
+            self.showing = None
+        self._changed()
+
+    async def set_color(self, hue: float, saturation: float, *, origin: str = "manual") -> int:
+        """Fill the whole curtain with one colour (the curtain's own colour mode)."""
+        await self.stop()
+        self.job_serial += 1
+        await self.link.set_color(hue, saturation, self.brightness)
+        self._full_next = True
+        self._clear_next = True
+        self._last_movement = "native"
+        self.showing = "color"
+        self._changed(state="idle", job=None, origin=origin, item="colour", error=None)
+        return self.job_serial
+
+    async def set_brightness(self, brightness: int) -> None:
+        """New brightness for everything, applied to what is showing now."""
+        self.brightness = max(1, min(100, int(brightness)))
+        self._changed()
+        if self.running:
+            return  # the next frame carries it
+        if self.showing == "color":
+            state = self.link.state
+            await self.link.set_color(state.get("hue", 0), state.get("saturation", 0), self.brightness)
+        elif self.showing in ("scene", "music") and self._native_action:
+            await self._send_native(self._native_action)
+        elif self.showing == "picture":
+            await self.send(self.last_frame, movement=self._last_movement, delta=False)
 
     async def play_frames(
         self,
@@ -426,7 +462,6 @@ class CurtainEngine:
         if profile not in PROFILES:
             raise ValueError(f"unknown profile {profile}")
         await self.stop()
-        await self._stop_hello_fairy_jobs()
         colors = [0, 30, 60, 90, 120, 150, 255, 15]
         durations: list[float] = []
         self._full_next = True

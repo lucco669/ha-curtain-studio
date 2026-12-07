@@ -1,9 +1,8 @@
-"""Shared entity base: one device per curtain, linked to the Hello Fairy device."""
+"""Shared entity base: one device per curtain."""
 
 from __future__ import annotations
 
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
@@ -19,18 +18,15 @@ class EngineEntity(Entity):
         self.engine = engine
         self._attr_unique_id = f"{engine.address}_{key}"
         self._attr_translation_key = key
-        info = dict(
+        info = engine.link.info
+        self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, engine.address)},
+            connections={(CONNECTION_BLUETOOTH, engine.address)},
             name="Curtain Studio",
-            manufacturer="curtain_studio",
+            manufacturer="Hello Fairy",
             model="20x20 LED curtain",
+            sw_version=info.firmware if info else None,
         )
-        parents = dr.async_get(engine.hass).async_get_devices(
-            identifiers={("hello_fairy_ble", engine.address)}
-        )
-        if parents:
-            info["via_device_id"] = next(iter(parents)).id
-        self._attr_device_info = DeviceInfo(**info)
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(

@@ -1,16 +1,18 @@
 # Curtain Studio for Hello Fairy
 
-A Home Assistant page and integration for the **Hello Fairy 20×20 LED curtain** (400 pixels, Bluetooth).
-It adds animated effects, a picture gallery, text and clocks, drawing, image/GIF upload, a library with playlists,
-and a weekly scheduler. Everything runs locally in Home Assistant.
+A standalone Home Assistant integration and page for the **Hello Fairy 20×20 LED curtain** (400 pixels, Bluetooth).
+It gives you a light entity, animated effects, a picture gallery, text and clocks, drawing, image/GIF upload,
+a library with playlists, and a weekly scheduler. Everything runs locally in Home Assistant, with no cloud and no phone app.
 
 ![Effects](docs/effects.gif)
 
-Curtain Studio runs on top of [hello_fairy_ble](https://github.com/nzrutman/hello_fairy_ble) by @nzrutman,
-which handles the Bluetooth connection. Curtain Studio adds the content and the timing.
+Curtain Studio talks to the curtain itself, through Home Assistant's Bluetooth (a local adapter or an ESPHome Bluetooth proxy).
+No other integration is needed.
 
 ## What you get
 
+- **A light entity.** On/off, colour, brightness, and every effect and built-in scene in its effect list. It works in dashboards, voice assistants and scenes.
+- **Automatic discovery.** Home Assistant finds the curtain over Bluetooth and offers to set it up.
 - **A sidebar page, "Curtain Studio".** A live preview of the curtain, with tabs for everything below. It works on a phone too.
 - **34 effects.** Aurora, fire, plasma, fireworks, galaxy, ocean sunset, rotating 3D cube, kaleidoscope, aquarium, heartbeat, meteors, Matrix rain, Game of Life and more.
   - Waving flags: EU with rotating stars, Poland, Ukraine, Germany, France, Italy, Sweden, Norway, UK, USA, rainbow.
@@ -20,7 +22,7 @@ which handles the Bluetooth connection. Curtain Studio adds the content and the 
 - **Clock and live text.** Any template, for example the outdoor temperature or PV power, refreshed on an interval.
 - **Draw.** Pen, line, rectangle, fill and picker tools, undo/redo, and several frames with onion skin. Live mode sends each stroke to the curtain.
 - **Image / GIF.** Paste, drop or give a URL. You get fit, zoom, pan, rotate, mirror, saturation, black/white points and hue, with a live preview. Animated GIFs keep their frames.
-- **The curtain's own 106 built-in scenes and its music mode,** with names, one click each.
+- **The curtain's own 106 built-in scenes and its music mode,** one click each.
 - **Library.** Save anything you made, mark favourites, rename, and edit again later.
 - **Playlists.** Run library items in a row, each for its own time, looped or shuffled.
 - **Scheduler.** Weekly rules: days of the week, from/until a time or sunrise/sunset ± minutes, what to show, and the brightness.
@@ -35,9 +37,11 @@ which handles the Bluetooth connection. Curtain Studio adds the content and the 
 ## Requirements
 
 - Home Assistant 2025.1 or newer. Tested on 2026.12.
-- The [hello_fairy_ble](https://github.com/nzrutman/hello_fairy_ble) integration, installed and working with your curtain. Tested with 2.1.1.
 - Bluetooth in Home Assistant: a local adapter or an ESPHome Bluetooth proxy near the curtain.
-- A **Hello Fairy 20×20** curtain. Other sizes are not supported (yet).
+  - Pictures go out in 242-byte messages, so the link needs an MTU of at least 245. ESPHome proxies negotiate 512.
+  - Curtain Studio checks this and tells you if the link is too small.
+- A **Hello Fairy 20×20** curtain. Tested with firmware 4.7.2. Other sizes and string lights are not supported.
+- The Hello Fairy phone app must not be connected at the same time: the curtain takes one connection.
 
 ## Install
 
@@ -53,9 +57,14 @@ Copy `custom_components/curtain_studio` into your `config/custom_components/` fo
 
 ## Set up
 
-1. Settings → Devices & services → **Add integration** → *Curtain Studio for Hello Fairy*.
-2. Pick your curtain. The list comes from hello_fairy_ble.
-3. Open **Curtain Studio** in the sidebar (admins only).
+1. Home Assistant usually discovers the curtain by itself: Settings → Devices & services shows it under *Discovered*.
+   - Otherwise: **Add integration** → *Curtain Studio for Hello Fairy*, then pick the curtain from the list.
+2. Open **Curtain Studio** in the sidebar (admins only), or use the new *Curtain Studio* light.
+
+### Coming from Hello Fairy Bluetooth Lights?
+
+Two integrations can't drive one curtain: each holds its own Bluetooth connection.
+Disable or remove the curtain's entry in *Hello Fairy Bluetooth Lights* first. Curtain Studio refuses to start while that entry is active.
 
 ## The page
 
@@ -123,6 +132,7 @@ Other services:
 The full field list is in *Developer tools → Actions*.
 
 Entities (one device per curtain):
+- *Curtain Studio* light: on/off, colour, brightness, effects and built-in scenes
 - *Schedule* switch
 - *Now showing* and *Status* sensors
 - *Brightness* number
@@ -145,16 +155,16 @@ That is why the effects are made to change only part of the picture each frame. 
 Limits of the hardware:
 - No per-pixel brightness. Every LED is either a colour at full saturation, white, or off.
 - One brightness for the whole curtain.
+- The curtain doesn't report its pixels back, so the preview shows what Curtain Studio sent.
 
 ## Notes
 
-- Curtain Studio sends pictures through hello_fairy_ble. Keep that integration installed and up to date.
 - The library, playlists and schedule are stored in Home Assistant's `.storage` and are part of your backups.
-- The Hello Fairy Studio page of hello_fairy_ble stays as it is. Curtain Studio has its own page.
+- *Settings → Devices & services → Curtain Studio → Download diagnostics* shows the Bluetooth link (adapter, MTU, signal), the curtain's firmware and what it reports. Attach it to bug reports.
 
 ## Credits
 
-- [nzrutman/hello_fairy_ble](https://github.com/nzrutman/hello_fairy_ble): the Bluetooth integration and protocol work this builds on.
+- [nzrutman/hello_fairy_ble](https://github.com/nzrutman/hello_fairy_ble): its published protocol notes made the picture upload possible. Curtain Studio uses its own code.
 - Built by @lucco669 with Claude.
 
 Issues and pull requests are welcome.
