@@ -12,6 +12,7 @@ Two kinds:
 
 from __future__ import annotations
 
+import datetime
 import math
 import random
 from dataclasses import dataclass
@@ -37,9 +38,11 @@ PALETTES: dict[str, list[int]] = {
     "fire": [RED, ORANGE, AMBER, YELLOW],
     "polska": [WHITE, RED],
     "love": [RED, PINK, MAGENTA, 172],
+    "classic": [RED, 24, WHITE],
+    "golden": [27, 23, 19, 15, 11, 7],
 }
 # Colour params accept a palette name, "multi" (= rainbow palette) or any single colour.
-PALETTE_CHOICES = ["rainbow", "christmas", "warm", "cool", "aurora", "party", "ice", "fire", "polska", "love"]
+PALETTE_CHOICES = ["rainbow", "christmas", "classic", "golden", "warm", "cool", "aurora", "party", "ice", "fire", "polska", "love"]
 COLOR_CHOICES = ["white", *[c for c in NAMED if c not in ("off", "black", "none", "white")]]
 
 
@@ -1861,6 +1864,402 @@ class XmasLights(Effect):
                     self.on[i] = not self.on[i]
                 c = cols[i % len(cols)] if self.on[i] else OFF
             put(frame, x, y, c)
+        return frame
+
+
+GOLD = 24
+
+
+def _advent_candles_today() -> int:
+    """How many Advent candles burn today: one more each Sunday from the first of Advent."""
+    today = datetime.date.today()
+    year = today.year if today.month >= 9 else today.year - 1
+    xmas = datetime.date(year, 12, 25)
+    # The first Sunday of Advent is the fourth Sunday before Christmas Day.
+    first = xmas - datetime.timedelta(days=(xmas.weekday() + 1) % 7 or 7) - datetime.timedelta(weeks=3)
+    if today < first or today > datetime.date(year + 1, 1, 6):
+        return 4
+    return min(4, (today - first).days // 7 + 1)
+
+
+@register
+class ChristmasTree(Effect):
+    id = "xmas_tree"
+    name = "Christmas tree"
+    icon = "mdi:pine-tree"
+    description = "A tree with twinkling baubles and a shining star on top, snow falling around it."
+    params = [
+        Param("colors", "Lights", "palette", "classic"),
+        Param("twinkle", "Twinkle", "int", 2, 1, 3),
+        Param("snow", "Snow", "bool", True),
+    ]
+
+    def setup(self) -> None:
+        self.colors = palette(self.p["colors"])
+        self.tree: set[tuple[int, int]] = set()
+        for y in range(3, 17):
+            tier, k = divmod(y - 3, 5)
+            half = 0.6 + k * 1.1 + tier * 1.4
+            for x in range(WIDTH):
+                if abs(x - 9.5) <= half:
+                    self.tree.add((x, y))
+        # Lights follow garlands that wrap diagonally round the tree.
+        self.bulbs = [
+            [x, y, self.colors[i % len(self.colors)]]
+            for i, (x, y) in enumerate(sorted(p for p in self.tree if (p[0] + 2 * p[1]) % 6 == 0 and p[1] > 3))
+        ]
+        self.dark: dict[int, int] = {}
+        self.flakes = [[self.rng.randrange(WIDTH), self.rng.randrange(HEIGHT)] for _ in range(9)]
+
+    def render(self) -> Frame:
+        frame = blank()
+        if self.p["snow"]:
+            for f in self.flakes:
+                f[1] += 1
+                if f[1] > 18:
+                    f[0], f[1] = self.rng.randrange(WIDTH), 0
+                put(frame, f[0], f[1], WHITE)
+            for x in range(WIDTH):
+                frame[19 * WIDTH + x] = WHITE
+        for x, y in self.tree:
+            frame[y * WIDTH + x] = GREEN
+        for x in (9, 10):
+            for y in (17, 18):
+                frame[y * WIDTH + x] = ORANGE
+        for i in list(self.dark):
+            self.dark[i] -= 1
+            if self.dark[i] <= 0:
+                del self.dark[i]
+        for _ in range(self.p["twinkle"]):
+            self.dark[self.rng.randrange(len(self.bulbs))] = self.rng.randint(1, 2)
+        sparkle = self.rng.randrange(len(self.bulbs))
+        for i, (x, y, c) in enumerate(self.bulbs):
+            if i not in self.dark:
+                frame[y * WIDTH + x] = WHITE if i == sparkle and c != WHITE else c
+        # The star: a solid heart and rays that shimmer.
+        _sprite(frame, [".##.", "####", ".##."], 8, 0, {"#": YELLOW})
+        if self.t % 2:
+            for x, y in ((7, 1), (12, 1)):
+                put(frame, x, y, GOLD)
+        else:
+            for x, y in ((8, 0), (11, 0), (8, 2), (11, 2)):
+                put(frame, x, y, GOLD)
+        return frame
+
+
+@register
+class Baubles(Effect):
+    id = "baubles"
+    name = "Swinging baubles"
+    icon = "mdi:ornament"
+    description = "Shiny baubles hanging on golden threads, swinging gently."
+    params = [
+        Param("colors", "Baubles", "palette", "classic"),
+        Param("count", "Baubles", "int", 3, 2, 4),
+        Param("swing", "Swing", "int", 2, 1, 3),
+    ]
+
+    def setup(self) -> None:
+        colors = palette(self.p["colors"])
+        n = self.p["count"]
+        lengths = {2: [7, 11], 3: [9, 5, 11], 4: [6, 10, 4, 9]}[n]
+        self.baubles = [
+            (3.0 + i * 13.5 / (n - 1), lengths[i], colors[i % len(colors)], self.rng.uniform(0, 2 * math.pi))
+            for i in range(n)
+        ]
+
+    def render(self) -> Frame:
+        frame = blank()
+        amp = 0.12 + 0.07 * self.p["swing"]
+        for px, length, c, phase in self.baubles:
+            a = amp * math.sin(self.t * 2 * math.pi / 12 + phase)
+            bx, by = px + length * math.sin(a), length * math.cos(a)
+            steps = int(length) + 1
+            for k in range(0, steps, 2):
+                put(frame, px + (bx - px) * k / steps, by * k / steps, GOLD)
+            put(frame, bx, by, YELLOW)
+            cx, cy = int(round(bx)), int(round(by)) + 3
+            for y in range(cy - 2, cy + 3):
+                for x in range(cx - 2, cx + 3):
+                    if abs(x - cx) + abs(y - cy) < 4:
+                        put(frame, x, y, c)
+            put(frame, cx - 1, cy - 1, WHITE if c != WHITE else SKY)
+        return frame
+
+
+@register
+class Advent(Effect):
+    id = "advent"
+    name = "Advent wreath"
+    icon = "mdi:candle"
+    description = "A green wreath with four candles – one more is lit each Sunday of Advent."
+    params = [
+        Param("lit", "Lit", "choice", "auto", options=["auto", "1", "2", "3", "4"]),
+        Param("candles", "Candles", "choice", "purple", options=["purple", "red", "white", "gold"]),
+        Param("berries", "Berries", "bool", True),
+    ]
+    CANDLES = {
+        "purple": [PURPLE, PURPLE, PINK, PURPLE],
+        "red": [RED, RED, RED, RED],
+        "white": [WHITE, WHITE, WHITE, WHITE],
+        "gold": [GOLD, GOLD, GOLD, GOLD],
+    }
+    XS = (2, 6, 12, 16)
+
+    def setup(self) -> None:
+        self.lit = _advent_candles_today() if self.p["lit"] == "auto" else int(self.p["lit"])
+        self.wax = self.CANDLES[self.p["candles"]]
+        self.ring: dict[tuple[int, int], int] = {}
+        for y in range(12, HEIGHT):
+            for x in range(WIDTH):
+                d = ((x - 9.5) / 10.0) ** 2 + ((y - 15.6) / 3.6) ** 2
+                hole = ((x - 9.5) / 5.6) ** 2 + ((y - 15.0) / 1.3) ** 2
+                if d <= 1.0 and hole > 1.0:
+                    berry = self.p["berries"] and (x * 5 + y * 3) % 11 == 0
+                    self.ring[(x, y)] = RED if berry else GREEN
+        self.sway = [0] * 4
+
+    def render(self) -> Frame:
+        frame = blank()
+        # Back half of the wreath, candles, then the front half over their feet.
+        for (x, y), c in self.ring.items():
+            if y < 14:
+                frame[y * WIDTH + x] = c
+        for i, x in enumerate(self.XS):
+            for y in range(9, 15):
+                for dx in (0, 1):
+                    frame[y * WIDTH + x + dx] = self.wax[i]
+            if i < self.lit:
+                if self.rng.random() < 0.35:
+                    self.sway[i] = self.rng.choice((0, 0, 1, -1))
+                s = self.sway[i]
+                put(frame, x, 8, ORANGE)
+                put(frame, x + 1, 8, ORANGE)
+                put(frame, x + (1 if s > 0 else 0), 7, YELLOW)
+                put(frame, x + (1 if s > 0 else 0) + (s if s < 0 else 0), 6, AMBER if self.rng.random() < 0.7 else OFF)
+        for (x, y), c in self.ring.items():
+            if y >= 14:
+                frame[y * WIDTH + x] = c
+        return frame
+
+
+@register
+class Icicles(Effect):
+    id = "icicles"
+    name = "Icicle lights"
+    icon = "mdi:snowflake-melt"
+    description = "Strings of icicle lights hanging from the top, with drops of light running down them."
+    params = [
+        Param("colors", "Colours", "palette", "ice"),
+        Param("drops", "Drops", "int", 3, 1, 5),
+    ]
+
+    def setup(self) -> None:
+        self.colors = palette(self.p["colors"])
+        self.strands = [(x, self.rng.choice((5, 7, 9, 11, 13, 15))) for x in range(0, WIDTH, 2)]
+        self.heads: dict[int, int] = {}
+
+    def render(self) -> Frame:
+        frame = blank()
+        cols = self.colors
+        base = cols[-1] if len(cols) > 1 else cols[0]
+        head = cols[0] if len(cols) > 1 else (WHITE if base != WHITE else YELLOW)
+        tail = cols[1] if len(cols) > 2 else head
+        for x in range(WIDTH):
+            frame[x] = base
+        for i, (x, length) in enumerate(self.strands):
+            for y in range(1 + i % 2, length - 1, 2):
+                frame[y * WIDTH + x] = base
+            frame[(length - 1) * WIDTH + x] = tail
+        for i in list(self.heads):
+            self.heads[i] += 1
+            if self.heads[i] > self.strands[i][1] + 1:
+                del self.heads[i]
+        if len(self.heads) < self.p["drops"] and self.rng.random() < 0.6:
+            free = [i for i in range(len(self.strands)) if i not in self.heads]
+            self.heads[self.rng.choice(free)] = 1
+        for i, y in self.heads.items():
+            x, length = self.strands[i]
+            for k, c in ((0, head), (1, tail), (2, tail)):
+                if 1 <= y - k < length:
+                    frame[(y - k) * WIDTH + x] = c
+        return frame
+
+
+SLEIGH = {
+    0: [".c.......a.a.", "SwS.......ddn", "SSSShhhdddd..", "SSS....d..d..", "RRRR........."],
+    1: [".c.......a.a.", "SwS.......ddn", "SSSShhhdddd..", "SSS.....dd...", "RRRR........."],
+}
+
+
+@register
+class Sleigh(Effect):
+    id = "sleigh"
+    name = "Santa's sleigh"
+    icon = "mdi:gift-outline"
+    description = "Santa and his reindeer fly across the starry sky, leaving a trail of golden sparkles."
+    params = [
+        Param("moon", "Moon", "bool", True),
+        Param("trail", "Sparkle trail", "bool", True),
+    ]
+
+    def setup(self) -> None:
+        self.stars = [self.rng.randrange(PIXELS) for _ in range(16)]
+        self.sparks: list[list[float]] = []
+
+    def render(self) -> Frame:
+        frame = blank()
+        for k, i in enumerate(self.stars):
+            if (k + self.t // 2) % 7:
+                frame[i] = WHITE
+        if self.p["moon"]:
+            _sprite(frame, [".##..", "##...", "#....", "#....", "##...", ".##.."], 15, 1, {"#": YELLOW})
+        cycle = 44
+        k = self.t % cycle
+        x = k - 14
+        y = 9 + 2.5 * math.sin(k * 0.25)
+        if self.p["trail"] and -12 < x < WIDTH:
+            self.sparks.append([x + self.rng.uniform(-0.5, 0.5), y + 4 + self.rng.uniform(-0.5, 0.5), 0])
+        trail = [YELLOW, GOLD, AMBER, ORANGE, RED]
+        for s in self.sparks:
+            put(frame, s[0], s[1], trail[int(s[2])])
+            s[1] += 0.35
+            s[2] += 1
+        self.sparks = [s for s in self.sparks if s[2] < len(trail)]
+        if x < WIDTH:
+            _sprite(
+                frame, SLEIGH[self.t % 2], x, round(y),
+                {"S": RED, "R": GOLD, "c": RED, "w": WHITE, "h": GOLD, "d": ORANGE, "a": AMBER, "n": RED},
+            )
+        return frame
+
+
+# ------------------------------------------------------------- warm orange only
+@register
+class WarmStar(Effect):
+    id = "warm_star"
+    name = "Glowing star"
+    icon = "mdi:star-four-points-outline"
+    description = "A big paper star glowing in warm orange, its light pulsing out to the tips."
+    params = [
+        Param("colors", "Colours", "palette", "golden"),
+        Param("sparkle", "Sparkle", "int", 2, 0, 4),
+    ]
+
+    def setup(self) -> None:
+        self.colors = palette(self.p["colors"])
+        self.cells: list[tuple[int, float]] = []
+        for y in range(HEIGHT):
+            for x in range(WIDTH):
+                dx, dy = x - 9.5, y - 9.5
+                d = math.hypot(dx, dy)
+                a = math.atan2(dy, dx)
+                k = round(a / (math.pi / 4))
+                length = 9.6 if k % 2 == 0 else 6.8
+                off = a - k * math.pi / 4
+                u, v = d * math.cos(off), abs(d * math.sin(off))
+                if d <= 2.3 or (u <= length and v <= 2.1 * (1 - u / length) + 0.35):
+                    self.cells.append((y * WIDTH + x, d))
+        star = {c for c, _ in self.cells}
+        self.outside = [i for i in range(PIXELS) if i not in star]
+
+    def render(self) -> Frame:
+        frame = blank()
+        cols = self.colors
+        n = len(cols)
+        pulse = (self.t % 14) * 0.9
+        for i, d in self.cells:
+            k = min(n - 1, int(d / 10 * n))
+            if abs(d - pulse) < 1.0:
+                k = max(0, k - 2)
+            frame[i] = cols[k]
+        for _ in range(self.p["sparkle"]):
+            frame[self.rng.choice(self.outside)] = cols[min(1, n - 1)]
+        return frame
+
+
+# Gabled town houses as on Gdańsk's Long Market or an Amsterdam canal, drawn as
+# warm outlines: (left wall, right wall, eaves row, gable half-widths from the apex
+# down, outline colour). Neighbours share a wall.
+TOWN = [
+    (0, 5, 9, [0.5, 0.5, 1.5, 1.5], ORANGE),
+    (5, 9, 11, [0, 1], AMBER),
+    (9, 14, 8, [0.5, 1.5, 1.5, 0.5, 1.5], 9),
+    (14, 19, 10, [0.5, 1.5, 2.5], ORANGE),
+]
+
+
+@register
+class OldTown(Effect):
+    id = "old_town"
+    name = "Old town"
+    icon = "mdi:home-city-outline"
+    description = "Narrow gabled town houses in warm orange, like Gdańsk or Amsterdam: windows light up and go dark while snow drifts down."
+    params = [
+        Param("windows", "Window life", "int", 2, 1, 3),
+        Param("snow", "Snow", "bool", True),
+    ]
+
+    def setup(self) -> None:
+        owner = [-1] * PIXELS
+        for h, (x0, x1, top, gable, _c) in enumerate(TOWN):
+            cx = (x0 + x1) / 2
+            for k, half in enumerate(gable):
+                y = top - len(gable) + k
+                for x in range(x0, x1 + 1):
+                    if abs(x - cx) <= half + 0.01:
+                        owner[y * WIDTH + x] = h
+            for y in range(top, HEIGHT):
+                for x in range(x0, x1 + 1):
+                    owner[y * WIDTH + x] = h
+        self.base = blank()
+        self.windows: list[int] = []
+        for i, h in enumerate(owner):
+            if h < 0:
+                continue
+            x, y = i % WIDTH, i // WIDTH
+            x0, x1, top, gable, color = TOWN[h]
+            sky = any(
+                0 <= x + dx < WIDTH and 0 <= y + dy < HEIGHT and owner[(y + dy) * WIDTH + x + dx] < 0
+                for dx, dy in ((1, 0), (-1, 0), (0, -1), (0, 1))
+            )
+            if sky or x in (x0, x1) or y == HEIGHT - 1:
+                self.base[i] = color
+        for x0, x1, top, gable, color in TOWN:
+            inner = list(range(x0 + 1, x1))
+            cols = [inner[0], inner[-1]]
+            for y in range(top + 1, 16, 2):
+                self.windows += [y * WIDTH + x for x in cols]
+            mid = inner[len(inner) // 2 - (1 if len(inner) % 2 == 0 else 0):][: 2 - len(inner) % 2]
+            for x in mid:
+                for y in (17, 18):
+                    self.base[y * WIDTH + x] = AMBER
+            attic = top - 2
+            for x in mid:
+                if self.base[attic * WIDTH + x] == OFF and owner[attic * WIDTH + x] >= 0:
+                    self.windows.append(attic * WIDTH + x)
+        self.owner = owner
+        self.lit = {i: self.rng.random() < 0.65 for i in self.windows}
+        self.shade = {i: self.rng.choice((YELLOW, YELLOW, GOLD)) for i in self.windows}
+        self.flakes = [[self.rng.uniform(0, 19), self.rng.uniform(0, 10)] for _ in range(7)]
+
+    def render(self) -> Frame:
+        frame = list(self.base)
+        for _ in range(self.p["windows"]):
+            if self.rng.random() < 0.5:
+                i = self.rng.choice(self.windows)
+                self.lit[i] = not self.lit[i]
+        for i in self.windows:
+            frame[i] = self.shade[i] if self.lit[i] else OFF
+        if self.p["snow"]:
+            for f in self.flakes:
+                f[1] += 0.7
+                f[0] += self.rng.choice((-0.4, 0, 0.4))
+                xi, yi = int(round(f[0])) % WIDTH, int(round(f[1]))
+                if yi >= HEIGHT or self.owner[yi * WIDTH + xi] >= 0:
+                    f[0], f[1] = self.rng.uniform(0, 19), 0.0
+                    continue
+                frame[yi * WIDTH + xi] = AMBER
         return frame
 
 

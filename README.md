@@ -1,7 +1,7 @@
 # Curtain Studio for Hello Fairy
 
 A standalone Home Assistant integration and page for the **Hello Fairy 20×20 LED curtain** (400 pixels, Bluetooth).
-It gives you a light entity, 46 animated effects, a picture gallery, text, eight clock styles, Home Assistant
+It gives you a light entity, 53 animated effects, a picture gallery, text, eight clock styles, Home Assistant
 sensors as little screens, drawing, image/GIF upload, a library with playlists, and a weekly scheduler.
 Everything runs locally in Home Assistant, with no cloud and no phone app.
 
@@ -26,7 +26,7 @@ Other shops sell the same curtain under other names; if the Hello Fairy app show
 - **A light entity.** On/off, colour, brightness, and every effect and built-in scene in its effect list. It works in dashboards, voice assistants and scenes.
 - **Automatic discovery.** Home Assistant finds the curtain over Bluetooth and offers to set it up.
 - **A sidebar page, "Curtain Studio".** A live preview of the curtain, with tabs for everything below. It works on a phone too.
-- **46 effects,** each with its own settings: click an effect and its settings open right under it. The preview animates in the browser before anything is sent. [All of them are shown below.](#effects)
+- **53 effects,** each with its own settings: click an effect and its settings open right under it. The preview animates in the browser before anything is sent. [All of them are shown below.](#effects)
 - **69 gallery pictures and small animations.** Christmas, hearts, weather, food, animals, icons, flags.
 - **Text.** Static pages, scrolling text, or a short word the curtain scrolls by itself. Two fonts, Polish letters included.
 - **Clocks.** Big, small, analog, binary, date, time + date, a countdown, and time with the weather. Seconds can run around the border.
@@ -81,7 +81,7 @@ Disable or remove the curtain's entry in *Hello Fairy Bluetooth Lights* first. C
 
 | Tab | What it does |
 | --- | --- |
-| Effects | 46 animated effects with their settings and a live preview |
+| Effects | 53 animated effects with their settings and a live preview |
 | Gallery | Pictures and small animations, by category, with search |
 | Text | Static / scrolling / native text, colours, fonts |
 | Image | Upload, paste or link a picture or GIF and adjust it |
@@ -98,7 +98,7 @@ then **Save** it to the library or **Show** it on the curtain.
 
 ## Effects
 
-Every effect, with every setting. *Italics* are the defaults. Palettes: rainbow, christmas, warm, cool, aurora,
+Every effect, with every setting. *Italics* are the defaults. Palettes: rainbow, christmas, classic, golden, warm, cool, aurora,
 party, ice, fire, polska, love; colours: white, red, orange, amber, gold, yellow, lime, green, mint, cyan, sky, blue,
 indigo, purple, violet, magenta, pink, rose. The animations below are rendered by the integration's own code.
 
@@ -152,6 +152,24 @@ Little games that play themselves: a chomper chase, falling blocks, snake, table
 | **Bouncing balls** `bounce` | Little balls bounce around and leave a short trail. | Colours: any palette or colour (*party*)<br>Balls 1–8 (*4*)<br>Trails on/off (*on*) |
 | **Equalizer** `equalizer` | Dancing music bars, green to red. | Colours: classic / rainbow / ice (*classic*) |
 | **Code rain** `matrix` | Falling streams of code with bright heads. | Colour: any colour (*green*)<br>Streams 1–5 (*3*) |
+
+### Christmas
+
+A tree, baubles, an Advent wreath, icicle lights and Santa's sleigh in classic colours, plus two in warm orange
+only: a glowing paper star and an old town of gabled houses like Gdańsk or Amsterdam. Any effect with a palette
+can go warm too: pick *golden* (last tile).
+
+![Christmas](docs/effects-christmas.gif)
+
+| Effect | What it shows | Settings |
+| --- | --- | --- |
+| **Christmas tree** `xmas_tree` | A tree with twinkling baubles and a shining star on top, snow falling around it. | Lights: any palette or colour (*classic*)<br>Twinkle 1–3 (*2*)<br>Snow on/off (*on*) |
+| **Swinging baubles** `baubles` | Shiny baubles hanging on golden threads, swinging gently. | Baubles: any palette or colour (*classic*)<br>Baubles 2–4 (*3*)<br>Swing 1–3 (*2*) |
+| **Advent wreath** `advent` | A green wreath with four candles – one more is lit each Sunday of Advent. | Lit: auto / 1 / 2 / 3 / 4 (*auto*: counts the Sundays of Advent so far)<br>Candles: purple / red / white / gold (*purple*)<br>Berries on/off (*on*) |
+| **Icicle lights** `icicles` | Strings of icicle lights hanging from the top, with drops of light running down them. | Colours: any palette or colour (*ice*)<br>Drops 1–5 (*3*) |
+| **Santa's sleigh** `sleigh` | Santa and his reindeer fly across the starry sky, leaving a trail of golden sparkles. | Moon on/off (*on*)<br>Sparkle trail on/off (*on*) |
+| **Glowing star** `warm_star` | A big paper star glowing in warm orange, its light pulsing out to the tips. | Colours: any palette or colour (*golden*)<br>Sparkle 0–4 (*2*) |
+| **Old town** `old_town` | Narrow gabled town houses in warm orange, like Gdańsk or Amsterdam: windows light up and go dark while snow drifts down. | Window life 1–3 (*2*)<br>Snow on/off (*on*) |
 
 ### Cosy & festive
 
