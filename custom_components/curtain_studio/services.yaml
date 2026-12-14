@@ -98,7 +98,7 @@ show_image:
         text:
     url:
       name: URL
-      description: http(s) URL, /local/... (config/www) or /media/local/...
+      description: http(s) URL (up to 8 MB), /local/... (inside config/www) or /media/local/... (inside the media folder).
       selector:
         text:
     path:

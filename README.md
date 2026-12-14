@@ -33,9 +33,9 @@ Other shops sell the same curtain under other names; if the Hello Fairy app show
 - **Home.** Any Home Assistant entity as a small screen: a big value with an icon, a 24-hour graph from the history, or a state icon. Redraws when the entity changes; several screens take turns.
 - **Live text.** Any template, for example the outdoor temperature or PV power, refreshed on an interval.
 - **Draw.** Pen, line, rectangle, fill and picker tools, undo/redo, and several frames with onion skin. Live mode sends each stroke to the curtain.
-- **Image / GIF.** Paste, drop or give a URL. You get fit, zoom, pan, rotate, mirror, saturation, black/white points and hue, with a live preview. Animated GIFs keep their frames.
+- **Image / GIF.** Paste, drop, or (admins) give a web address or a /local/ path. You get fit, zoom, pan, rotate, mirror, saturation, black/white points and hue, with a live preview. Animated GIFs keep their frames.
 - **The curtain's own 106 built-in scenes and its music mode,** one click each.
-- **Library.** Save anything you made, mark favourites, rename, and edit again later.
+- **Library.** Save anything you made, mark favourites, rename, and edit again later. Export it to a file and import it on another Home Assistant.
 - **Playlists.** Run library items in a row, each for its own time, looped or shuffled.
 - **Scheduler.** Weekly rules: days of the week, from/until a time or sunrise/sunset ± minutes, what to show, and the brightness.
   - The first matching rule wins. A fallback runs when nothing matches.
@@ -84,12 +84,12 @@ Disable or remove the curtain's entry in *Hello Fairy Bluetooth Lights* first. C
 | Effects | 53 animated effects with their settings and a live preview |
 | Gallery | Pictures and small animations, by category, with search |
 | Text | Static / scrolling / native text, colours, fonts |
-| Image | Upload, paste or link a picture or GIF and adjust it |
+| Image | Upload, paste or (admins) load by address a picture or GIF and adjust it |
 | Draw | Pixel editor with frames; *Live* sends while you draw |
 | Clock | Eight clock styles, seconds on the border, countdowns, weather; plus live templates |
 | Home | Home Assistant entities as screens: value, graph or icon, with presets |
 | Built-in | The curtain's 106 own scenes and the music mode |
-| Library | Saved items, favourites, playlists |
+| Library | Saved items, favourites, playlists, export/import to a file |
 | Schedule | Weekly rules, sunrise/sunset, fallback, timeline |
 | Settings | Speed profile, real-speed preview, speed test, automation examples |
 

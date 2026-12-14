@@ -120,7 +120,9 @@ class LibraryTab extends Tab {
   html() {
     return `<div class="row" style="margin-top:0">${segHtml("lb_sub", [["items", "Saved designs"], ["playlists", "Playlists"]], "items")}
         <span style="flex:1"></span>
-        ${this.app.isAdmin ? `<button class="sec" id="lb_import" title="Copy the designs saved in the Hello Fairy studio"><ha-icon icon="mdi:import"></ha-icon>Import from Hello Fairy</button>` : ""}</div>
+        ${this.app.isAdmin ? `<button class="sec" id="lb_export" title="Save all designs to a file"><ha-icon icon="mdi:export"></ha-icon>Export</button>
+          <button class="sec" id="lb_import" title="Add designs from an exported file"><ha-icon icon="mdi:import"></ha-icon>Import</button>
+          <input type="file" id="lb_file" accept=".json,application/json" class="hide">` : ""}</div>
       <div data-sub="items">
         <div class="filters" id="lb_f"></div>
         <div class="grid-thumbs" id="lb_grid" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr))"></div>
@@ -141,17 +143,65 @@ class LibraryTab extends Tab {
       this.app.stopPreview();
       this.changed();
     });
-    this.$("#lb_import")?.addEventListener("click", async () => {
-      try {
-        const r = await this.app.ws({ type: "curtain_studio/library/import_hello_fairy" });
-        this.app.toast(r.added ? `Imported ${r.added} design${r.added > 1 ? "s" : ""}` : "Nothing new to import");
-      } catch {}
+    this.$("#lb_export")?.addEventListener("click", () => this._export());
+    this.$("#lb_import")?.addEventListener("click", () => this.$("#lb_file").click());
+    this.$("#lb_file")?.addEventListener("change", (ev) => {
+      const f = ev.target.files[0];
+      ev.target.value = "";
+      if (f) this._import(f);
     });
     this.$("#pl_new").addEventListener("click", () => this._editPlaylist(null));
     this._refresh();
   }
   show() {
     if (this.sel) this.app.previewAction({ type: "item", id: this.sel }, { label: this._item(this.sel)?.name });
+  }
+  async _export() {
+    try {
+      const data = await this.app.ws({ type: "curtain_studio/library/export" });
+      if (!data.items.length) return this.app.toast("The library is empty");
+      const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `curtain-studio-library-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch {}
+  }
+  async _import(file) {
+    let records;
+    try {
+      const doc = JSON.parse(await file.text());
+      // A Curtain Studio export, or any file with a list of 20-wide designs.
+      records = Array.isArray(doc) ? doc : doc.items || doc.designs || doc.data?.items || doc.data?.designs;
+      if (!Array.isArray(records)) throw new Error();
+    } catch {
+      return this.app.toast("That file has no designs Curtain Studio can read", true);
+    }
+    // Send in batches that stay well under the websocket message limit.
+    let added = 0, skipped = 0, batch = [], size = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const r = await this.app.ws({ type: "curtain_studio/library/import", items: batch });
+      added += r.added;
+      skipped += r.skipped;
+      batch = [];
+      size = 0;
+    };
+    try {
+      for (const rec of records) {
+        const n = JSON.stringify(rec).length;
+        if (batch.length && (size + n > 1_000_000 || batch.length >= 50)) await flush();
+        batch.push(rec);
+        size += n;
+      }
+      await flush();
+    } catch {
+      return;
+    }
+    this.app.toast(added ? `Imported ${added} design${added > 1 ? "s" : ""}${skipped ? `, skipped ${skipped}` : ""}` : "Nothing new to import");
   }
   _item(id) {
     return this.app.library.items.find((i) => i.id === id);

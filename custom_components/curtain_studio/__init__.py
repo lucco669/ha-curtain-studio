@@ -6,7 +6,9 @@ import base64
 import logging
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
+import aiohttp
 import voluptuous as vol
 from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
@@ -43,7 +45,7 @@ from .sources import validate_action
 from .transport import NATIVE_SCENES
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 PLATFORMS = [
     Platform.BUTTON,
     Platform.LIGHT,
@@ -101,31 +103,75 @@ def _bg(value: Any) -> int:
     return int(c)
 
 
+def _read_limited(file: Path) -> bytes:
+    """Read at most one byte past the limit, so oversized files are refused without loading them."""
+    if not file.is_file():
+        raise ServiceValidationError(f"{file} is not a file")
+    with file.open("rb") as fh:
+        return fh.read(MAX_IMAGE_BYTES + 1)
+
+
+def _read_allowed_path(hass: HomeAssistant, path: str) -> bytes:
+    """Executor job: the allowlist check resolves the path on disk, so it runs here with the read."""
+    if not hass.config.is_allowed_path(path):
+        raise ServiceValidationError(f"{path} is not in allowlist_external_dirs")
+    return _read_limited(Path(path))
+
+
+def _read_inside(base: str, relative: str) -> bytes:
+    """Executor job: read `relative` below `base`, refusing anything that resolves outside it."""
+    root = Path(base).resolve()
+    target = (root / unquote(relative)).resolve()
+    if not target.is_relative_to(root):
+        raise ServiceValidationError("the image must be inside the folder its URL names")
+    return _read_limited(target)
+
+
+def _local_image(hass: HomeAssistant, url: str) -> tuple[str, str]:
+    """Map /local/… and /media/<source>/… to (folder, path inside it)."""
+    local = url.split("?", 1)[0]
+    if local.startswith("/local/"):
+        return hass.config.path("www"), local[len("/local/") :]
+    if local.startswith("/media/"):
+        source, _, rest = local[len("/media/") :].partition("/")
+        folder = hass.config.media_dirs.get(source)
+        if folder and rest:
+            return folder, rest
+    raise ServiceValidationError("relative URLs must start with /local/ or /media/<media folder>/")
+
+
+async def _download_image(hass: HomeAssistant, url: str) -> bytes:
+    session = async_get_clientsession(hass)
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+            resp.raise_for_status()
+            if (resp.content_length or 0) > MAX_IMAGE_BYTES:
+                raise ServiceValidationError("image is larger than 8 MB")
+            async for chunk in resp.content.iter_chunked(64 * 1024):
+                size += len(chunk)
+                if size > MAX_IMAGE_BYTES:
+                    raise ServiceValidationError("image is larger than 8 MB")
+                chunks.append(chunk)
+    except (aiohttp.ClientError, TimeoutError) as err:
+        raise HomeAssistantError(f"Could not download the image: {err}") from err
+    return b"".join(chunks)
+
+
 async def _fetch_image(hass: HomeAssistant, url: str | None, path: str | None, data_b64: str | None) -> bytes:
     if data_b64:
         raw = base64.b64decode(data_b64.split(",", 1)[-1])
     elif path:
-        if not hass.config.is_allowed_path(path):
-            raise ServiceValidationError(f"{path} is not in allowlist_external_dirs")
-        raw = await hass.async_add_executor_job(Path(path).read_bytes)
+        raw = await hass.async_add_executor_job(_read_allowed_path, hass, path)
     elif url:
         if url.startswith("/"):
-            local = url.split("?", 1)[0]
-            if local.startswith("/local/"):
-                raw = await hass.async_add_executor_job(
-                    Path(hass.config.path("www", local[len("/local/") :])).read_bytes
-                )
-            elif local.startswith("/media/local/"):
-                raw = await hass.async_add_executor_job(
-                    Path("/media", local[len("/media/local/") :]).read_bytes
-                )
-            else:
-                raise ServiceValidationError("relative URLs must start with /local/ or /media/local/")
+            folder, relative = _local_image(hass, url)
+            raw = await hass.async_add_executor_job(_read_inside, folder, relative)
+        elif url.lower().startswith(("http://", "https://")):
+            raw = await _download_image(hass, url)
         else:
-            session = async_get_clientsession(hass)
-            async with session.get(url, timeout=30) as resp:
-                resp.raise_for_status()
-                raw = await resp.content.read(MAX_IMAGE_BYTES + 1)
+            raise ServiceValidationError("the URL must start with http://, https://, /local/ or /media/")
     else:
         raise ServiceValidationError("give url, path or data")
     if len(raw) > MAX_IMAGE_BYTES:
@@ -554,9 +600,7 @@ def ws_render(hass: HomeAssistant, connection, msg) -> None:
 @websocket_api.async_response
 async def ws_convert(hass: HomeAssistant, connection, msg) -> None:
     try:
-        raw = base64.b64decode(msg["data"].split(",", 1)[-1])
-        if len(raw) > MAX_IMAGE_BYTES:
-            raise ValueError("image is larger than 8 MB")
+        raw = await _fetch_image(hass, None, None, msg["data"])
         opts = _image_options(msg)
         frames = await hass.async_add_executor_job(lambda: image_to_frames(raw, **opts))
     except Exception as err:  # noqa: BLE001
@@ -565,6 +609,19 @@ async def ws_convert(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(
         msg["id"], {"frames": [f for f, _ in frames], "durations": [ms for _, ms in frames]}
     )
+
+
+@websocket_api.websocket_command({vol.Required("type"): "curtain_studio/fetch_image", vol.Required("url"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_fetch_image(hass: HomeAssistant, connection, msg) -> None:
+    """Load an image by address for the page (the same rules as show_image's url)."""
+    try:
+        raw = await _fetch_image(hass, msg["url"].strip(), None, None)
+    except (ServiceValidationError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], {"data": "data:image;base64," + base64.b64encode(raw).decode()})
 
 
 @websocket_api.websocket_command(
@@ -620,7 +677,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await scheduler.async_load()
     data["scheduler"] = scheduler
     await _register_services(hass)
-    for cmd in (ws_info, ws_subscribe, ws_render, ws_convert, ws_play, *EXTRA_WS):
+    for cmd in (ws_info, ws_subscribe, ws_render, ws_convert, ws_fetch_image, ws_play, *EXTRA_WS):
         websocket_api.async_register_command(hass, cmd)
 
     async def _start_scheduler(_event=None) -> None:

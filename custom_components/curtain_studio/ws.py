@@ -14,7 +14,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .const import DOMAIN
 from .effects import PALETTES, effect_list, make_effect, preview_frames
 from .gallery import CATEGORIES, gallery_list
-from .library import SIGNAL_LIBRARY
+from .library import MAX_ITEMS, SIGNAL_LIBRARY
 from .scheduler import SIGNAL_SCHEDULE
 from .sources import preview_action, thumbnail, validate_action
 
@@ -182,12 +182,26 @@ async def ws_library_delete(hass, connection, msg):
     return {"ok": True}
 
 
-@websocket_api.websocket_command({vol.Required("type"): "curtain_studio/library/import_hello_fairy"})
+@websocket_api.websocket_command({vol.Required("type"): "curtain_studio/library/export"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_library_export(hass, connection, msg):
+    return _lib(hass).export()
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "curtain_studio/library/import",
+        vol.Required("items"): vol.All([dict], vol.Length(max=MAX_ITEMS)),
+    }
+)
 @websocket_api.require_admin
 @websocket_api.async_response
 @_guard
 async def ws_library_import(hass, connection, msg):
-    return {"added": await _lib(hass).import_hello_fairy()}
+    """Items from a file the user picked on the page (sent in batches)."""
+    return await _lib(hass).import_records(msg["items"])
 
 
 @websocket_api.websocket_command(
@@ -292,6 +306,7 @@ EXTRA_WS = (
     ws_library_save,
     ws_library_update,
     ws_library_delete,
+    ws_library_export,
     ws_library_import,
     ws_playlist_save,
     ws_playlist_delete,

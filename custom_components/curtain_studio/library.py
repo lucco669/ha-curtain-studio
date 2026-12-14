@@ -7,17 +7,19 @@ import logging
 from typing import Any
 from uuid import uuid4
 
+import voluptuous as vol
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, HF_DOMAIN, MOVEMENTS, WIDTH
+from .const import DOMAIN, MOVEMENTS, WIDTH
 from .sources import thumbnail, validate_action
 
 _LOGGER = logging.getLogger(__name__)
 
 SIGNAL_LIBRARY = f"{DOMAIN}_library"
+EXPORT_FORMAT = "curtain_studio.library"
 MAX_ITEMS = 300
 MAX_PLAYLISTS = 50
 MAX_STEPS = 100
@@ -77,7 +79,13 @@ class Library:
 
     # ----------------------------------------------------------------- writing
     async def save_item(
-        self, name: Any, action: dict[str, Any], *, item_id: str | None = None, favorite: bool | None = None
+        self,
+        name: Any,
+        action: dict[str, Any],
+        *,
+        item_id: str | None = None,
+        favorite: bool | None = None,
+        persist: bool = True,
     ) -> dict[str, Any]:
         action = copy.deepcopy(validate_action(self.hass, action))
         if action["type"] in ("off",):
@@ -105,7 +113,8 @@ class Library:
             self.data["items"][self.data["items"].index(existing)] = record
         else:
             self.data["items"].append(record)
-        await self._save()
+        if persist:
+            await self._save()
         return record
 
     async def update_item(self, item_id: str, *, name: Any = None, favorite: bool | None = None) -> None:
@@ -163,29 +172,60 @@ class Library:
         self.data["playlists"].remove(self.playlist(playlist_id))
         await self._save()
 
-    async def import_hello_fairy(self) -> int:
-        """Copy the Hello Fairy studio's single-curtain designs into the library."""
-        stored = await Store(self.hass, 1, f"{HF_DOMAIN}.studio_library").async_load()
-        designs = (stored or {}).get("designs") or []
+    # ----------------------------------------------------------------- files
+    def export(self) -> dict[str, Any]:
+        """The saved items as a file the user can keep or load into another Home Assistant."""
+        return {
+            "format": EXPORT_FORMAT,
+            "version": 1,
+            "items": [
+                {"name": i["name"], "favorite": i.get("favorite", False), "action": copy.deepcopy(i["action"])}
+                for i in self.data["items"]
+            ],
+        }
+
+    async def import_records(self, records: list[Any]) -> dict[str, int]:
+        """Add records from a file the user uploaded: Curtain Studio items, or plain 20-wide designs."""
         have = {(i["name"], i["action"].get("type")) for i in self.data["items"]}
-        added = 0
-        for record in designs:
-            design = record.get("design") or {}
-            if design.get("width") != WIDTH or not design.get("frames"):
+        added = skipped = 0
+        for record in records:
+            if len(self.data["items"]) >= MAX_ITEMS:
+                skipped += 1
                 continue
-            settings = design.get("settings") or {}
-            movement = settings.get("movement") if settings.get("movement") in MOVEMENTS else "still"
-            frames = design["frames"]
-            if design.get("kind") == "animation" and len(frames) > 1:
-                action = {"type": "animation", "frames": frames, "durations": [1000] * len(frames), "loops": 0}
-            else:
-                action = {"type": "picture", "frame": frames[0], "movement": movement, "speed": settings.get("speed", 40)}
-            name = str(record.get("name") or "Hello Fairy design")[:80]
-            if (name, action["type"]) in have:
+            action = _record_action(record)
+            if action is None:
+                skipped += 1
+                continue
+            name = str(record.get("name") or "Imported design").strip()[:80] or "Imported design"
+            if (name, action.get("type")) in have:
+                skipped += 1
                 continue
             try:
-                await self.save_item(name, action)
-                added += 1
-            except ValueError as err:
-                _LOGGER.debug("skipped Hello Fairy design %s: %s", name, err)
-        return added
+                await self.save_item(name, action, favorite=bool(record.get("favorite")), persist=False)
+            except (ValueError, vol.Invalid, TypeError) as err:
+                _LOGGER.debug("skipped imported design %s: %s", name, err)
+                skipped += 1
+                continue
+            have.add((name, action.get("type")))
+            added += 1
+        if added:
+            await self._save()
+        return {"added": added, "skipped": skipped}
+
+
+def _record_action(record: Any) -> dict[str, Any] | None:
+    """The action of one uploaded record, or None when it is not something we can show."""
+    if not isinstance(record, dict):
+        return None
+    if isinstance(record.get("action"), dict):
+        return record["action"]
+    # A design saved as frames: {"design": {"width": 20, "frames": [...], "kind": ..., "settings": {...}}}
+    design = record.get("design")
+    if not isinstance(design, dict) or design.get("width") != WIDTH or not design.get("frames"):
+        return None
+    settings = design.get("settings") or {}
+    movement = settings.get("movement") if settings.get("movement") in MOVEMENTS else "still"
+    frames = design["frames"]
+    if design.get("kind") == "animation" and len(frames) > 1:
+        return {"type": "animation", "frames": frames, "durations": [1000] * len(frames), "loops": 0}
+    return {"type": "picture", "frame": frames[0], "movement": movement, "speed": settings.get("speed", 40)}

@@ -431,6 +431,8 @@ class ImageTab extends Tab {
         <b>Drop an image or GIF</b>, click to choose, or paste with <kbd>Ctrl</kbd>+<kbd>V</kbd>
         <div class="hint">PNG · JPG · WebP · GIF · up to 8 MB – converted to 20×20 in Home Assistant</div></div>
       <input type="file" id="im_file" accept="image/*" class="hide">
+      ${this.app.isAdmin ? `<div class="row" id="im_urlrow"><input type="text" id="im_url" placeholder="…or an address: https://…, /local/… or /media/local/…" style="flex:1;min-width:0">
+        <button class="sec" id="im_urlgo"><ha-icon icon="mdi:link-variant"></ha-icon>Load</button></div>` : ""}
       <div id="im_tools" class="hide">
         <div class="row" id="im_info"></div>
         <h3>Framing</h3>
@@ -477,6 +479,9 @@ class ImageTab extends Tab {
       if (f) this._load(f);
     });
     this.$("#im_file").addEventListener("change", (ev) => ev.target.files[0] && this._load(ev.target.files[0]));
+    const loadUrl = () => this._loadUrl(this.$("#im_url").value.trim());
+    this.$("#im_urlgo")?.addEventListener("click", loadUrl);
+    this.$("#im_url")?.addEventListener("keydown", (ev) => ev.key === "Enter" && loadUrl());
     this._paste = (ev) => {
       if (this.app.current !== this) return;
       const f = [...(ev.clipboardData?.files || [])].find((x) => x.type.startsWith("image/"));
@@ -543,13 +548,28 @@ class ImageTab extends Tab {
       return;
     }
     const r = new FileReader();
-    r.onload = () => {
-      this.image = { name: file.name || "pasted image", data: r.result };
-      this.$("#im_drop").classList.add("hide");
-      this.$("#im_tools").classList.remove("hide");
-      this._convert();
-    };
+    r.onload = () => this._use({ name: file.name || "pasted image", data: r.result });
     r.readAsDataURL(file);
+  }
+  async _loadUrl(url) {
+    if (!url) return;
+    const btn = this.$("#im_urlgo");
+    btn.disabled = true;
+    try {
+      const res = await this.app.ws({ type: "curtain_studio/fetch_image", url });
+      const name = decodeURIComponent(url.split("?")[0].split("/").filter(Boolean).pop() || "image");
+      this._use({ name, data: res.data });
+    } catch {
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  _use(image) {
+    this.image = image;
+    this.$("#im_drop").classList.add("hide");
+    this.$("#im_urlrow")?.classList.add("hide");
+    this.$("#im_tools").classList.remove("hide");
+    this._convert();
   }
   async _convert() {
     if (!this.image) return;
