@@ -44,6 +44,21 @@ class Library:
         if isinstance(stored, dict):
             self.data["items"] = [i for i in stored.get("items", []) if isinstance(i, dict) and "action" in i]
             self.data["playlists"] = [p for p in stored.get("playlists", []) if isinstance(p, dict)]
+            # Items saved by older versions may hold raw effect settings: store them cleaned.
+            changed = False
+            for item in self.data["items"]:
+                action = item["action"]
+                if not isinstance(action, dict) or action.get("type") != "effect":
+                    continue
+                try:
+                    clean = validate_action(None, action)
+                except (ValueError, TypeError):
+                    continue
+                if clean != action:
+                    item["action"] = clean
+                    changed = True
+            if changed:
+                await self.store.async_save(self.data)
 
     async def _save(self) -> None:
         await self.store.async_save(self.data)

@@ -192,14 +192,14 @@ export function chipsHtml(name, value, { extra = [], colors = ["white", ...Objec
     .map((c) => {
       const cls = c === "rainbow" || c === "auto" ? "chip rainbow" : c === "off" ? "chip offc" : "chip";
       const style = c === "rainbow" || c === "auto" || c === "off" ? "" : `style="background:${colorCss(c)}"`;
-      return `<button class="${cls}${String(value) === c ? " on" : ""}" data-c="${c}" ${style} title="${c}" aria-label="${c}"></button>`;
+      return `<button class="${cls}${String(value) === c ? " on" : ""}" data-c="${esc(c)}" ${style} title="${esc(c)}" aria-label="${esc(c)}"></button>`;
     })
     .join("")}</div>`;
 }
 
 export function segHtml(id, options, value) {
   return `<div class="seg" id="${id}">${options
-    .map(([v, label]) => `<button data-v="${esc(v)}" class="${String(v) === String(value) ? "on" : ""}">${label}</button>`)
+    .map(([v, label]) => `<button data-v="${esc(v)}" class="${String(v) === String(value) ? "on" : ""}">${esc(label)}</button>`)
     .join("")}</div>`;
 }
 
@@ -231,7 +231,7 @@ export const MOVEMENT_LABELS = {
   blink: "Blink", breathe: "Breathe", loop_up: "Loop up", loop_down: "Loop down", loop_left: "Loop left", loop_right: "Loop right",
 };
 export const movementSelect = (id, movements, value = "still") =>
-  `<select id="${id}">${movements.map((m) => `<option value="${m}" ${m === value ? "selected" : ""}>${MOVEMENT_LABELS[m] || title(m)}</option>`).join("")}</select>`;
+  `<select id="${id}">${movements.map((m) => `<option value="${esc(m)}" ${m === value ? "selected" : ""}>${esc(MOVEMENT_LABELS[m] || title(m))}</option>`).join("")}</select>`;
 
 export const TYPE_LABELS = {
   picture: "Picture", animation: "Animation", text: "Text", clock: "Clock", live: "Live text", effect: "Effect",
@@ -511,7 +511,7 @@ export class Tab {
 }
 
 export function rangeHtml(id, { min, max, step = 1, value, unit = "" }) {
-  return `<div class="rng"><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}"><output id="${id}_o">${value}${unit}</output></div>`;
+  return `<div class="rng"><input type="range" id="${esc(id)}" min="${esc(min)}" max="${esc(max)}" step="${esc(step)}" value="${esc(value)}"><output id="${esc(id)}_o">${esc(value)}${esc(unit)}</output></div>`;
 }
 export function wireRange(root, id, onInput, unit = "", fmt = (v) => v) {
   const el = root.querySelector(`#${id}`);

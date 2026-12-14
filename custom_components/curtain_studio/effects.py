@@ -70,6 +70,22 @@ class Param:
         return d
 
 
+def _clean_colour(value: Any, p: Param) -> Any:
+    """A palette/colour setting as a known name or a colour byte; anything else becomes the default."""
+    names = PALETTE_CHOICES + COLOR_CHOICES if p.kind == "palette" else COLOR_CHOICES
+    if isinstance(value, str) and value in names:
+        return value
+    if p.kind == "palette" and value == "multi":
+        return value
+    try:
+        c = parse_color(value, p.default)
+    except (TypeError, ValueError):
+        return p.default
+    if isinstance(c, int):
+        return c
+    return c if c in names else p.default
+
+
 def palette(value: Any) -> list[int]:
     """A palette name, 'multi', or one colour (→ a one-colour palette)."""
     if value in (None, "", "multi"):
@@ -121,6 +137,10 @@ class Effect:
                 self.p[p.key] = bool(self.p[p.key])
             elif p.kind == "choice" and self.p[p.key] not in (p.options or []):
                 self.p[p.key] = p.default
+            elif p.kind in ("palette", "color"):
+                self.p[p.key] = _clean_colour(self.p[p.key], p)
+        # The cleaned settings, before setup() adds anything: this is what gets stored.
+        self.settings: dict[str, Any] = dict(self.p)
         self.t = 0
         self.setup()
 

@@ -131,7 +131,12 @@ def validate_action(hass: HomeAssistant | None, action: Any) -> dict[str, Any]:
     elif t == "home":
         validate_home(action)
     elif t == "effect":
-        make_effect(action.get("effect", ""), action.get("params") or {})
+        params = action.get("params") or {}
+        if not isinstance(params, dict):
+            raise ValueError("effect params must be a mapping")
+        # Keep only the cleaned settings: an imported file must not carry raw values to the page.
+        effect = make_effect(str(action.get("effect", "")), params)
+        action = {**action, "effect": effect.id, "params": effect.settings}
     elif t == "gallery":
         from .gallery import get_entry  # noqa: PLC0415
 
