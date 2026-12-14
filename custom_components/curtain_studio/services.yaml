@@ -388,7 +388,7 @@ show_effect:
       required: true
       selector:
         select:
-          options: [fire, plasma, matrix, twinkle, fireworks, aurora, ripple, rainbow, life, bounce, snowfall, storm, radar, hearts, warp, lava, equalizer, flag, cube, kaleidoscope, meteors, helix, galaxy, ocean, orbits, heartbeat, aquarium, snow_drift, rain_drift, star_drift, rainbow_scroll, bubbles, confetti, glow]
+          options: [fire, plasma, matrix, twinkle, fireworks, aurora, ripple, rainbow, life, bounce, snowfall, storm, radar, hearts, warp, lava, equalizer, flag, cube, kaleidoscope, meteors, helix, galaxy, ocean, orbits, heartbeat, aquarium, chase, blocks, snake, heart_rain, sunrise, candles, aurora_forest, starry_night, loading, xmas_lights, xmas_tree, baubles, advent, icicles, sleigh, warm_star, old_town, pong, fireflies, snow_drift, rain_drift, star_drift, rainbow_scroll, bubbles, confetti, glow]
     params:
       name: Settings
       description: 'Effect settings, e.g. {"scheme": "blue", "height": 3}. See the Effects tab for each effect''s options.'
