@@ -75,6 +75,25 @@ Copy `custom_components/curtain_studio` into your `config/custom_components/` fo
 Two integrations can't drive one curtain: each holds its own Bluetooth connection.
 Disable or remove the curtain's entry in *Hello Fairy Bluetooth Lights* first. Curtain Studio refuses to start while that entry is active.
 
+### Curtain hung back to front or upside down?
+
+If text and clocks read backwards, tell Curtain Studio how the curtain hangs:
+*Settings* tab on the page → **Orientation**, or Settings → Devices & services → Curtain Studio → **Configure**,
+or the *Orientation* select on the device.
+
+| Orientation | Use it when |
+| --- | --- |
+| Normal | Everything looks right |
+| Mirrored | Left and right are swapped (text reads backwards) |
+| Upside down | Top and bottom are swapped |
+| Rotated | Both: the curtain is turned half a turn |
+
+Every picture is turned to match right before it is sent, so effects, text, clocks, Home screens, gallery pictures,
+drawings, playlists and the schedule all follow. Movements the curtain does by itself (native text scrolling,
+picture movements) are turned too. The preview on the page keeps showing the picture the way the room should see it.
+
+The curtain's own 106 built-in scenes and its music mode are drawn by the curtain itself, so they can't be turned.
+
 ## The page
 
 ![Curtain Studio page](docs/page.jpg)
@@ -91,7 +110,7 @@ Disable or remove the curtain's entry in *Hello Fairy Bluetooth Lights* first. C
 | Built-in | The curtain's 106 own scenes and the music mode |
 | Library | Saved items, favourites, playlists, export/import to a file |
 | Schedule | Weekly rules, sunrise/sunset, fallback, timeline |
-| Settings | Speed profile, real-speed preview, speed test, automation examples |
+| Settings | Orientation, speed profile, real-speed preview, speed test, automation examples |
 
 The bar at the bottom always shows what is ready to send. Choose a duration ("until stopped", 5 min, 1 h…),
 then **Save** it to the library or **Show** it on the curtain.
@@ -379,7 +398,7 @@ Entities (one device per curtain):
 - *Brightness* number
 - *Message* text, *Text mode* and *Text colour* selects. Typing into *Message* shows it.
 - *Stop* and *Show clock* buttons
-- *Speed profile* select
+- *Speed profile* and *Orientation* selects
 
 ## How fast is it?
 
@@ -396,7 +415,7 @@ That is why the effects are made to change only part of the picture each frame. 
 Limits of the hardware:
 - No per-pixel brightness. Every LED is either a colour at full saturation, white, or off.
 - One brightness for the whole curtain.
-- The curtain doesn't report its pixels back, so the preview shows what Curtain Studio sent.
+- The curtain doesn't report its pixels back, so the preview shows what Curtain Studio sent (before it is turned for the [orientation](#curtain-hung-back-to-front-or-upside-down)).
 
 ## Notes
 

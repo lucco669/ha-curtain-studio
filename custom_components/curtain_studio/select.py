@@ -1,4 +1,4 @@
-"""Selects: text mode, text colour, speed profile."""
+"""Selects: text mode, text colour, speed profile, orientation."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .color import NAMED, RAINBOW
-from .const import DEFAULT_PROFILE, PROFILES
+from .const import DEFAULT_PROFILE, ORIENTATIONS, PROFILES
 from .entity import EngineEntity
 
 TEXT_MODES = ["auto", "static", "scroll", "native"]
@@ -24,6 +24,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             OptionSelect(engine, "text_mode", TEXT_MODES, "auto", "mdi:format-text"),
             OptionSelect(engine, "text_color", TEXT_COLORS, "white", "mdi:palette"),
             OptionSelect(engine, "profile", list(PROFILES), DEFAULT_PROFILE, "mdi:speedometer", config=True),
+            OrientationSelect(engine),
         ]
     )
 
@@ -59,3 +60,21 @@ class OptionSelect(EngineEntity, SelectEntity, RestoreEntity):
     async def async_select_option(self, option: str) -> None:
         self._apply(option)
         self.engine._changed()  # noqa: SLF001
+
+
+class OrientationSelect(EngineEntity, SelectEntity):
+    """How the curtain is hung. Stored in the config entry's options, not restored state."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:flip-horizontal"
+    _attr_options = ORIENTATIONS
+
+    def __init__(self, engine) -> None:
+        super().__init__(engine, "orientation")
+
+    @property
+    def current_option(self) -> str:
+        return self.engine.orientation
+
+    async def async_select_option(self, option: str) -> None:
+        await self.engine.set_orientation(option)

@@ -19,6 +19,37 @@ def blank(bg: int = OFF) -> Frame:
     return [bg] * PIXELS
 
 
+def orient(frame: Sequence[int], orientation: str) -> Frame:
+    """The frame as it must be sent so a curtain hung this way shows it right.
+
+    mirror swaps left and right, flip swaps top and bottom, rotate does both
+    (a half turn). normal returns an unchanged copy.
+    """
+    rows = [list(frame[y * WIDTH:(y + 1) * WIDTH]) for y in range(HEIGHT)]
+    if orientation in ("mirror", "rotate"):
+        rows = [row[::-1] for row in rows]
+    if orientation in ("flip", "rotate"):
+        rows.reverse()
+    elif orientation not in ("normal", "mirror"):
+        raise ValueError(f"unknown orientation {orientation!r}")
+    return [px for row in rows for px in row]
+
+
+_MIRRORED = {"left": "right", "right": "left"}
+_FLIPPED = {"up": "down", "down": "up"}
+
+
+def orient_movement(movement: str, orientation: str) -> str:
+    """The curtain's own movement that looks like `movement` once it is hung this way."""
+    loop = movement.startswith("loop_")
+    way = movement[5:] if loop else movement
+    if orientation in ("mirror", "rotate"):
+        way = _MIRRORED.get(way, way)
+    if orientation in ("flip", "rotate"):
+        way = _FLIPPED.get(way, way)
+    return f"loop_{way}" if loop else way
+
+
 def get_font(name: str) -> Font:
     try:
         return FONTS[name]

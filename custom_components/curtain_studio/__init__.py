@@ -25,9 +25,12 @@ from .ble import CurtainLink
 from .color import NAMED, RAINBOW, parse_color
 from .const import (
     CONF_ADDRESS,
+    CONF_ORIENTATION,
+    DEFAULT_ORIENTATION,
     DOMAIN,
     HF_DOMAIN,
     MOVEMENTS,
+    ORIENTATIONS,
     PANEL_COMPONENT,
     PANEL_URL,
     PROFILES,
@@ -45,7 +48,7 @@ from .sources import validate_action
 from .transport import NATIVE_SCENES
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "2.3.2"
+VERSION = "2.4.0"
 PLATFORMS = [
     Platform.BUTTON,
     Platform.LIGHT,
@@ -286,6 +289,7 @@ SETTINGS_SCHEMA = vol.Schema(
         CURTAIN: cv.string,
         vol.Optional("profile"): vol.In(list(PROFILES)),
         vol.Optional("brightness"): vol.All(vol.Coerce(int), vol.Range(1, 100)),
+        vol.Optional("orientation"): vol.In(ORIENTATIONS),
     }
 )
 EFFECT_SCHEMA = vol.Schema(
@@ -419,6 +423,8 @@ async def _register_services(hass: HomeAssistant) -> None:
         if "profile" in call.data:
             engine.profile = call.data["profile"]
         engine._changed()  # noqa: SLF001
+        if "orientation" in call.data:
+            await engine.set_orientation(call.data["orientation"])
         if "brightness" in call.data:
             await engine.set_brightness(call.data["brightness"])
 
@@ -507,6 +513,7 @@ def ws_info(hass: HomeAssistant, connection, msg) -> None:
             "curtains": [e.snapshot() for e in engines(hass).values()],
             "fonts": list(FONTS),
             "profiles": list(PROFILES),
+            "orientations": ORIENTATIONS,
             "movements": list(MOVEMENTS),
             "colors": [RAINBOW, *NAMED],
             "scenes": NATIVE_SCENES,
@@ -728,6 +735,11 @@ def hello_fairy_entry(hass: HomeAssistant, address: str) -> ConfigEntry | None:
     return None
 
 
+def _entry_orientation(entry: ConfigEntry) -> str:
+    value = entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
+    return value if value in ORIENTATIONS else DEFAULT_ORIENTATION
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     address = entry.data[CONF_ADDRESS].upper()
     other = hello_fairy_entry(hass, address)
@@ -740,6 +752,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine = CurtainEngine(hass, link, entry.title)
     engines(hass)[address] = engine
     entry.runtime_data = engine
+    engine.orientation = _entry_orientation(entry)
+
+    @callback
+    def _store_orientation(orientation: str) -> None:
+        hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_ORIENTATION: orientation})
+
+    engine.on_orientation = _store_orientation
+
+    async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        # Set from the options flow; a change made on the page is already applied.
+        await engine.set_orientation(_entry_orientation(entry))
+
+    entry.async_on_unload(entry.add_update_listener(_options_updated))
     link.start()
 
     @callback

@@ -51,6 +51,15 @@
       },
       "profile": {
         "name": "Speed profile"
+      },
+      "orientation": {
+        "name": "Orientation",
+        "state": {
+          "normal": "Normal",
+          "mirror": "Mirrored (left and right swapped)",
+          "flip": "Upside down",
+          "rotate": "Rotated half a turn (mirrored and upside down)"
+        }
       }
     },
     "number": {
@@ -74,6 +83,30 @@
     "switch": {
       "schedule": {
         "name": "Schedule"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Curtain Studio",
+        "description": "Hung the curtain back to front or upside down? Pick how it hangs and every picture is turned to match before it is sent: effects, text, clocks, pictures, playlists and the schedule. The page keeps showing the picture the way the room should see it. The curtain's own built-in scenes and music mode are drawn by the curtain itself and can't be turned.",
+        "data": {
+          "orientation": "How the curtain hangs"
+        },
+        "data_description": {
+          "orientation": "Try Mirrored if text and clocks read backwards, Upside down if they stand on their heads, or Rotated if both."
+        }
+      }
+    }
+  },
+  "selector": {
+    "orientation": {
+      "options": {
+        "normal": "Normal",
+        "mirror": "Mirrored (left and right swapped)",
+        "flip": "Upside down",
+        "rotate": "Rotated half a turn (mirrored and upside down)"
       }
     }
   }

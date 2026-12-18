@@ -865,6 +865,8 @@ class ScheduleTab extends Tab {
 }
 
 // ==================================================================== Settings
+const ORIENTATIONS = [["normal", "Normal"], ["mirror", "Mirrored"], ["flip", "Upside down"], ["rotate", "Rotated"]];
+
 class SettingsTab extends Tab {
   static id = "settings";
   static label = "Settings";
@@ -873,11 +875,18 @@ class SettingsTab extends Tab {
   constructor(app) {
     super(app);
     this.results = [];
-    app.on((what) => what === "snapshot" && this._mounted && ui.setSeg(this.pane, "st_prof", app.snapshot.profile));
+    app.on((what) => {
+      if (what !== "snapshot" || !this._mounted) return;
+      ui.setSeg(this.pane, "st_prof", app.snapshot.profile);
+      ui.setSeg(this.pane, "st_orient", app.snapshot.orientation || "normal");
+    });
   }
   html() {
     const profiles = this.app.info.profiles;
-    return `<h3>Speed</h3>
+    return `<h3>Orientation</h3>
+      <div class="field"><label>How the curtain hangs</label>${segHtml("st_orient", ORIENTATIONS, this.app.snapshot?.orientation || "normal")}</div>
+      <p class="hint">Hung back to front or upside down? Pick how it hangs and every picture is turned to match before it is sent: effects, text, clocks, pictures, playlists and the schedule. The preview on this page always shows the picture the way the room should see it. The curtain's own built-in scenes and music mode are drawn by the curtain itself and can't be turned.</p>
+      <h3>Speed</h3>
       <div class="field"><label>Speed profile</label>${segHtml("st_prof", profiles.map((p) => [p, title(p)]), this.app.snapshot?.profile)}</div>
       <p class="hint">How long the engine waits between Bluetooth packets. <b>Safe</b> uses the official app's timing (~3 s per picture); faster profiles are tested with the speed test below.</p>
       <div class="field"><label>Preview pace</label><label><input type="checkbox" id="st_real" ${this.app.prefs.realSpeed ? "checked" : ""}> Play previews at the curtain's real speed</label></div>
@@ -910,6 +919,10 @@ data: { scene: 18, speed: 60 }</pre>
     this._tprof = "fast";
     wireControls(this.pane, (name, v) => {
       if (name === "st_prof") this.app.call("settings", { profile: v }).then(() => this.app.toast(`Speed profile: ${v}`));
+      if (name === "st_orient") {
+        const label = ORIENTATIONS.find(([k]) => k === v)?.[1] || v;
+        this.app.call("settings", { orientation: v }).then(() => this.app.toast(`Orientation: ${label}`));
+      }
       if (name === "st_tprof") this._tprof = v;
     });
     this.$("#st_real").addEventListener("change", (ev) => this.app.savePrefs({ realSpeed: ev.target.checked }));

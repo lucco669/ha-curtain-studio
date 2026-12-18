@@ -14,8 +14,8 @@ from homeassistant.util import dt as dt_util
 
 from .ble import CurtainLink, CurtainLinkError
 from .color import parse_color
-from .const import DEFAULT_PROFILE, PROFILES, SIGNAL_STATUS
-from .render import Frame, blank, render_static
+from .const import DEFAULT_ORIENTATION, DEFAULT_PROFILE, ORIENTATIONS, PROFILES, SIGNAL_STATUS
+from .render import Frame, blank, orient, orient_movement, render_static
 from .sources import Show, action_source, library
 from .transport import UploadResult, monotonic, native_music, native_scene, upload_frame
 
@@ -35,6 +35,12 @@ class CurtainEngine:
         self.name = name
         self.profile = DEFAULT_PROFILE
         self.brightness = 100
+        # How pictures are turned on the way out (see const.ORIENTATIONS).
+        # last_frame and the page always keep the picture as the room sees it.
+        self.orientation = DEFAULT_ORIENTATION
+        self._sent_orientation: str | None = None
+        # Called with the new orientation so the config entry can store it.
+        self.on_orientation: Callable[[str], None] | None = None
         self.last_frame: Frame = blank()
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
@@ -101,6 +107,7 @@ class CurtainEngine:
             "name": self.name,
             "profile": self.profile,
             "brightness": self.brightness,
+            "orientation": self.orientation,
             "status": dict(self.status),
             "frame": list(self.last_frame),
             "link": {
@@ -133,19 +140,27 @@ class CurtainEngine:
             or moving
             # A new brightness only reaches the curtain with an upload.
             or self._last_brightness != self.brightness
+            # The curtain still holds the picture turned the old way.
+            or self._sent_orientation != self.orientation
         ):
             delta = False
         clear = moving or self._clear_next
+        # Turn the picture (and the curtain's own movement) for how the curtain
+        # is hung, right before it goes out, so every source follows the setting.
+        orientation = self.orientation
+        out = orient(frame, orientation)
+        previous = orient(self.last_frame, orientation)
+        out_movement = orient_movement(movement, orientation)
         for attempt in range(1, UPLOAD_ATTEMPTS + 1):
             try:
                 result = await upload_frame(
                     self.link,
-                    frame,
+                    out,
                     profile=profile or self.profile,
-                    movement=movement,
+                    movement=out_movement,
                     speed=speed,
                     brightness=self.brightness,
-                    previous=self.last_frame,
+                    previous=previous,
                     delta=delta,
                     clear=clear,
                 )
@@ -179,6 +194,7 @@ class CurtainEngine:
         self._deltas_in_row = self._deltas_in_row + 1 if result.delta else 0
         self._last_movement = movement
         self._last_brightness = self.brightness
+        self._sent_orientation = orientation
         self.showing = "picture"
         self._changed(
             frames_sent=self.status["frames_sent"] + (1 if result.packets else 0),
@@ -430,6 +446,24 @@ class CurtainEngine:
         elif self.showing in ("scene", "music") and self._native_action:
             await self._send_native(self._native_action)
         elif self.showing == "picture":
+            await self.send(self.last_frame, movement=self._last_movement, delta=False)
+
+    async def set_orientation(self, orientation: str) -> None:
+        """Turn pictures for a curtain hung mirrored, upside down or both.
+
+        The curtain's own scenes and music mode are drawn by the curtain itself
+        and can't be turned."""
+        if orientation not in ORIENTATIONS:
+            raise ValueError(f"orientation must be one of {', '.join(ORIENTATIONS)}")
+        if orientation == self.orientation:
+            return
+        self.orientation = orientation
+        if self.on_orientation is not None:
+            self.on_orientation(orientation)
+        self._changed()
+        if self.running:
+            return  # the next frame goes out turned
+        if self.showing == "picture":
             await self.send(self.last_frame, movement=self._last_movement, delta=False)
 
     async def play_frames(

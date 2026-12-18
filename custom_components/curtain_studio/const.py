@@ -12,6 +12,7 @@ MAX_HUE_BYTE = 180
 
 CONF_ADDRESS = "address"
 CONF_PROFILE = "profile"
+CONF_ORIENTATION = "orientation"
 
 PANEL_URL = "curtain-studio"
 PANEL_COMPONENT = "curtain-studio-panel"
@@ -44,3 +45,9 @@ MOVEMENTS = {
     "loop_left": 9,
     "loop_right": 10,
 }
+
+# How every uploaded picture is turned before it reaches the curtain, for
+# curtains hung back to front or upside down. The page and the entities keep
+# the picture as the room should see it.
+ORIENTATIONS = ["normal", "mirror", "flip", "rotate"]
+DEFAULT_ORIENTATION = "normal"

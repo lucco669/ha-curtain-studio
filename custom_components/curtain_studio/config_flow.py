@@ -6,10 +6,12 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak, async_discovered_service_info
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
 from . import protocol as proto
-from .const import CONF_ADDRESS, DOMAIN, HF_DOMAIN
+from .const import CONF_ADDRESS, CONF_ORIENTATION, DEFAULT_ORIENTATION, DOMAIN, HF_DOMAIN, ORIENTATIONS
 
 
 def is_curtain(info: BluetoothServiceInfoBleak) -> bool:
@@ -32,6 +34,11 @@ def _label(info: BluetoothServiceInfoBleak) -> str:
 
 class CurtainStudioConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return CurtainStudioOptionsFlow()
 
     def __init__(self) -> None:
         self._discovered: BluetoothServiceInfoBleak | None = None
@@ -88,4 +95,25 @@ class CurtainStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user",
             data_schema=vol.Schema({vol.Required(CONF_ADDRESS): vol.In(self._found)}),
+        )
+
+
+class CurtainStudioOptionsFlow(OptionsFlow):
+    """How the curtain is hung: pictures are turned to match before upload."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+        current = self.config_entry.options.get(CONF_ORIENTATION, DEFAULT_ORIENTATION)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_ORIENTATION, default=current): SelectSelector(
+                        SelectSelectorConfig(
+                            options=ORIENTATIONS, translation_key=CONF_ORIENTATION, mode=SelectSelectorMode.LIST
+                        )
+                    )
+                }
+            ),
         )

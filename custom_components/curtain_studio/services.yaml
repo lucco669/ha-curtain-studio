@@ -329,7 +329,7 @@ stop:
 
 settings:
   name: Settings
-  description: Change the speed profile or brightness.
+  description: Change the speed profile, brightness or orientation.
   fields:
     curtain:
       name: Curtain
@@ -340,6 +340,12 @@ settings:
       selector:
         select:
           options: [safe, fast, quick, turbo, max]
+    orientation:
+      name: Orientation
+      description: How the curtain hangs. Pictures are turned to match before upload; the curtain's own scenes and music mode can't be turned.
+      selector:
+        select:
+          options: [normal, mirror, flip, rotate]
     brightness:
       name: Brightness
       selector:
