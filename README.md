@@ -54,11 +54,16 @@ Other shops sell the same curtain under other names; if the Hello Fairy app show
 
 ## Install
 
-### HACS (custom repository)
+### HACS
 
-1. HACS → ⋮ → **Custom repositories** → add `https://github.com/lucco669/ha-curtain-studio`, type **Integration**.
-2. Find **Curtain Studio for Hello Fairy**, then **Download**.
-3. Restart Home Assistant.
+Curtain Studio is in the HACS default list, so no custom repository is needed.
+
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=lucco669&repository=ha-curtain-studio&category=integration)
+
+1. In HACS, search for **Curtain Studio for Hello Fairy**, then **Download**.
+2. Restart Home Assistant.
+
+If you added it as a custom repository before, you can remove that entry: HACS keeps updating it either way.
 
 ### Manual
 
